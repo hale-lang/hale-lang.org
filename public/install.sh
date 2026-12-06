@@ -4,7 +4,7 @@
 #   curl -fsSL https://hale-lang.org/install.sh | sh
 #
 # Downloads the latest prebuilt release from GitHub, verifies its
-# sha256, and installs to ~/.hale (override with HALE_INSTALL).
+# signature, and installs to ~/.hale (override with HALE_INSTALL).
 # Pin a version with HALE_VERSION=<tag>, a tag from
 # https://github.com/hale-lang/hale/releases.
 #
@@ -17,9 +17,43 @@
 # Prebuilt targets: x86_64/aarch64 Linux (glibc), Apple Silicon macOS.
 # Anything else (Intel macs, musl, BSD): build from source —
 # https://github.com/hale-lang/hale#building-from-source
+#
+# Signatures. Every release asset is signed with ML-DSA-65 (FIPS 204) by
+# the release key, under the context `hale release v1`: `<asset>.sig`
+# beside it. The chain of trust:
+#
+#   1. this script, over HTTPS from hale-lang.org, carries the release
+#      key (HALE_RELEASE_PUBKEY below, also served at
+#      https://hale-lang.org/release/pubkey) and the sha256 of the
+#      verifier for each target (HALE_VERIFY_SHA256_*);
+#   2. the verifier, `hale-verify` from release HALE_VERIFY_TAG (a tiny
+#      static binary every release ships), is downloaded and held to
+#      that pinned sha256 before it runs; nothing fetched beside the
+#      toolchain decides which verifier or which key is used;
+#   3. the verifier checks the toolchain archive's `.sig` against the
+#      key in this script; the archive is unpacked only when it verifies.
+#
+# A release published before releases were signed carries no `.sig`; it
+# installs only with HALE_ALLOW_UNSIGNED_TOOLCHAIN=1, checked against its
+# sha256 alone, and says so. A `.sig` that does not verify is refused
+# whatever that says.
 set -eu
 
+# ---- the release key and the verifier (hale repository: release/pubkey,
+# `scripts/release-key.sh site-pins <tag>` prints this block) ------------
+# EMPTY until the release key exists: until then install.sh checks a
+# download against its sha256 alone, as it always has, and says so.
+HALE_RELEASE_PUBKEY=''
+HALE_VERIFY_TAG=''
+HALE_VERIFY_SHA256_x86_64_unknown_linux_gnu=''
+HALE_VERIFY_SHA256_aarch64_unknown_linux_gnu=''
+HALE_VERIFY_SHA256_aarch64_apple_darwin=''
+# ---- end of the release key block ----------------------------------------
+
 REPO="hale-lang/hale"
+# Where release assets are downloaded from (a mirror, or a test's file://
+# tree): whatever it serves must still verify against the key above.
+RELEASES="${HALE_RELEASES_URL:-https://github.com/$REPO/releases/download}"
 INSTALL_DIR="${HALE_INSTALL:-$HOME/.hale}"
 
 say()  { printf '%s\n' "$*"; }
@@ -70,7 +104,7 @@ case "${HALE_VERSION:-}" in
 esac
 
 tarball="hale-$version-$target.tar.gz"
-url="https://github.com/$REPO/releases/download/$version/$tarball"
+url="$RELEASES/$version/$tarball"
 
 workdir="$(mktemp -d)"
 trap 'rm -rf "$workdir"' EXIT
@@ -90,6 +124,40 @@ elif command -v shasum >/dev/null 2>&1; then
     || fail "sha256 mismatch — refusing to install"
 else
   fail "need sha256sum or shasum to verify the download"
+fi
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
+  else shasum -a 256 "$1" | awk '{print $1}'; fi
+}
+
+if [ -z "$HALE_RELEASE_PUBKEY" ]; then
+  say "Note: this installer carries no release key yet; the download was checked against its sha256 alone."
+else
+  say "Verifying signature..."
+  case "$target" in
+    x86_64-unknown-linux-gnu)  pin="$HALE_VERIFY_SHA256_x86_64_unknown_linux_gnu" ;;
+    aarch64-unknown-linux-gnu) pin="$HALE_VERIFY_SHA256_aarch64_unknown_linux_gnu" ;;
+    aarch64-apple-darwin)      pin="$HALE_VERIFY_SHA256_aarch64_apple_darwin" ;;
+    *)                         pin="" ;;
+  esac
+  [ -n "$pin" ] && [ -n "$HALE_VERIFY_TAG" ] \
+    || fail "this installer pins no verifier for $target — refusing to install unverified"
+  verifier="$workdir/hale-verify"
+  curl -fsSL -o "$verifier" "$RELEASES/$HALE_VERIFY_TAG/hale-verify-$target" \
+    || fail "verifier download failed: $RELEASES/$HALE_VERIFY_TAG/hale-verify-$target"
+  [ "$(sha256_of "$verifier")" = "$pin" ] \
+    || fail "hale-verify from $HALE_VERIFY_TAG is not the one this installer pins — refusing to install"
+  chmod +x "$verifier"
+  printf '%s\n' "$HALE_RELEASE_PUBKEY" > "$workdir/pubkey"
+  if curl -fsSL -o "$workdir/$tarball.sig" "$url.sig" 2>/dev/null; then
+    "$verifier" "$workdir/pubkey" "$workdir/$tarball" "$workdir/$tarball.sig" >/dev/null \
+      || fail "the signature of $tarball does not verify against the release key — refusing to install"
+  elif [ "${HALE_ALLOW_UNSIGNED_TOOLCHAIN:-}" = "1" ]; then
+    say "WARNING: $version carries no signature; installing it checked against its sha256 alone (HALE_ALLOW_UNSIGNED_TOOLCHAIN=1)."
+  else
+    fail "$version has no signature ($tarball.sig) — refusing to install. A release published before releases were signed installs with HALE_ALLOW_UNSIGNED_TOOLCHAIN=1, checked against its sha256 alone."
+  fi
 fi
 
 # The tarball is flat: hale, libhale_ts_shim.a (must stay beside the
