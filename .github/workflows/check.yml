@@ -72,6 +72,15 @@ jobs:
       # against pond, and lints the prose. See scripts/check-site.mjs.
       - run: node scripts/check-site.mjs --pond _pond
 
+      # The installer against fake releases served on the loopback: a
+      # throwaway key signs a fake toolchain; a good signature installs, a
+      # bad, missing or wrongly-keyed one refuses (scripts/test-install.sh).
+      # Every case runs under the shells here (dash, bash --posix, busybox
+      # sh when present) and under bash 3.2, macOS's sh, in its image. The
+      # verifier and signer are built from _hale, as the release builds them.
+      - name: Installer verification
+        run: HALE_REPO="$PWD/_hale" scripts/test-install.sh --bash32
+
       # Non-blocking: 45 pre-existing type errors in the tree. Reported so
       # the count is visible on every PR and cannot quietly grow.
       - run: npx astro check
