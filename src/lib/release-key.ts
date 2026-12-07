@@ -40,8 +40,8 @@ export function releaseKey(): ReleaseKey | null {
   // a key file beside the installer's key must be the same key: the site
   // never publishes two
   const file = keyFile();
-  if (file !== null && !der(file)?.equals(key)) {
-    throw new Error('public/release/pubkey is not the key public/install.sh carries (HALE_RELEASE_PUBKEY)');
+  if (file !== null && ((file.match(/-----BEGIN /g) ?? []).length !== 1 || !der(file)?.equals(key))) {
+    throw new Error('public/release/pubkey is not the key public/install.sh carries (HALE_RELEASE_PUBKEY), alone');
   }
   const fingerprint = createHash('sha256').update(key).digest('hex');
   const verifierTag = /^HALE_VERIFY_TAG='([^']*)'/m.exec(script)?.[1] ?? '';

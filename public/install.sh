@@ -3,8 +3,9 @@
 #
 #   curl -fsSL https://hale-lang.org/install.sh | sh
 #
-# Downloads the latest prebuilt release from GitHub, verifies its
-# signature, and installs to ~/.hale (override with HALE_INSTALL).
+# Downloads the latest prebuilt release from GitHub, verifies it (its
+# sha256, and its signature once the key block below holds a key), and
+# installs to ~/.hale (override with HALE_INSTALL).
 # Pin a version with HALE_VERSION=<tag>, a tag from
 # https://github.com/hale-lang/hale/releases.
 #
@@ -40,10 +41,10 @@
 # https://hale-lang.org/keys. While the block below is empty there is no
 # key, and a download is checked against its sha256 alone.
 #
-# A release published before releases were signed carries no `.sig`; it
-# installs only with HALE_ALLOW_UNSIGNED_TOOLCHAIN=1, checked against its
-# sha256 alone, and says so. A `.sig` that does not verify is refused
-# whatever that says.
+# Once the block holds a key, a release published before releases were
+# signed (it carries no `.sig`) installs only with
+# HALE_ALLOW_UNSIGNED_TOOLCHAIN=1, checked against its sha256 alone, and
+# says so; a `.sig` that does not verify is refused whatever that says.
 set -eu
 
 # ---- the release key and the verifier (hale repository: release/pubkey,
@@ -59,7 +60,8 @@ HALE_VERIFY_SHA256_aarch64_apple_darwin=''
 
 REPO="hale-lang/hale"
 # Where release assets are downloaded from (a mirror, or a test's file://
-# tree): whatever it serves must still verify against the key above.
+# tree): whatever it serves must still verify against the key above,
+# once the block holds one (until then, against its .sha256).
 RELEASES="${HALE_RELEASES_URL:-https://github.com/$REPO/releases/download}"
 INSTALL_DIR="${HALE_INSTALL:-$HOME/.hale}"
 
