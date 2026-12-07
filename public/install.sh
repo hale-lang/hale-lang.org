@@ -18,24 +18,27 @@
 # Anything else (Intel macs, musl, BSD): build from source —
 # https://github.com/hale-lang/hale#building-from-source
 #
-# Signatures. Every release asset is signed with ML-DSA-65 (FIPS 204) by
-# the release key, under the context `hale release v1`: `<asset>.sig`
-# beside it. The chain of trust:
+# Signatures. Once there is a release key (HALE_RELEASE_PUBKEY below),
+# every release asset is signed with ML-DSA-65 (FIPS 204) by it, under
+# the context `hale release v1`: `<asset>.sig` beside it. The chain of
+# trust:
 #
 #   1. this script, over HTTPS from hale-lang.org, carries the release
 #      key (HALE_RELEASE_PUBKEY below, also served at
 #      https://hale-lang.org/release/pubkey) and the sha256 of the
 #      verifier for each target (HALE_VERIFY_SHA256_*);
 #   2. the verifier, `hale-verify` from release HALE_VERIFY_TAG (a tiny
-#      static binary every release ships), is downloaded and held to
+#      binary every release ships), is downloaded and held to
 #      that pinned sha256 before it runs, and its own `.sig` must verify
 #      against the key in this script; nothing fetched beside the
 #      toolchain decides which verifier or which key is used;
 #   3. the verifier checks the toolchain archive's `.sig` against the
 #      key in this script; the archive is unpacked only when it verifies.
 #
-# Every refusal is a hard stop that names what did not match. The key and
-# its fingerprint are published at https://hale-lang.org/keys.
+# Every refusal is a hard stop that names what did not match. The key this
+# script carries, and its fingerprint, are published at
+# https://hale-lang.org/keys. While the block below is empty there is no
+# key, and a download is checked against its sha256 alone.
 #
 # A release published before releases were signed carries no `.sig`; it
 # installs only with HALE_ALLOW_UNSIGNED_TOOLCHAIN=1, checked against its
