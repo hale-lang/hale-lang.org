@@ -9,7 +9,9 @@
 # or HALE_REPO, a hale checkout to build them in. Also python3 (the server).
 #
 # A throwaway release key signs a fake toolchain; a copy of install.sh
-# carries that key in its key block, and each case serves a release tree
+# carries that key in its key block (each copy made from one that already
+# holds a published key, so a populated block is replaced whole, as the
+# key-publication change will need), and each case serves a release tree
 # over http://127.0.0.1 and runs the installer, under every POSIX shell
 # here (dash, bash --posix, busybox sh). --bash32 also runs every case
 # under bash 3.2 (macOS's /bin/sh) in the bash:3.2 image, with a static
@@ -93,15 +95,48 @@ toolchain v9.9.3 >/dev/null                                                # no 
 shamis="$(toolchain v9.9.4)";  sign "$t/key.pem" "$shamis"
 printf '%064d  %s\n' 0 "$(basename "$shamis")" > "$shamis.sha256"
 
-# The installer with <key>'s public half, verifier release <tag>, and <pin> in its key block.
-installer() {
-  local out="$1" key="$2" tag="$3" pin="$4"
-  awk -v key="$key" -v tag="$tag" -v pin="$pin" -v target="$target" '
-    /^HALE_RELEASE_PUBKEY=/ { if (key != "") { printf "HALE_RELEASE_PUBKEY='\''"; while ((getline l < key) > 0) { printf "%s%s", sep, l; sep = "\n" } print "'\''" } else print; next }
-    /^HALE_VERIFY_TAG=/ { print "HALE_VERIFY_TAG='\''" tag "'\''"; next }
-    /^HALE_VERIFY_SHA256_/ { n = target; gsub(/-/, "_", n); if (index($0, "HALE_VERIFY_SHA256_" n "=") == 1) { print "HALE_VERIFY_SHA256_" n "='\''" pin "'\''"; next } }
-    { print }' "$here/public/install.sh" > "$out"
+# <template> with <key>'s public half (none for ""), verifier release <tag>
+# and <pin> in its key block, written to <out>. The whole key assignment is
+# replaced, however many lines its PEM spans (`release-key.sh site-pins`
+# prints it over several), so a template that already carries a key works
+# the same as the empty one.
+fill_block() {
+  local template="$1" out="$2" key="$3" tag="$4" pin="$5"
+  awk -v q="'" -v key="$key" -v tag="$tag" -v pin="$pin" -v target="$target" '
+    skip { if (index($0, q) > 0) skip = 0; next }
+    index($0, "HALE_RELEASE_PUBKEY=" q) == 1 {
+      rest = substr($0, length("HALE_RELEASE_PUBKEY=" q) + 1)
+      if (index(rest, q) == 0) skip = 1     # the PEM goes on below: drop it too
+      if (key == "") { print "HALE_RELEASE_PUBKEY=" q q; next }
+      printf "HALE_RELEASE_PUBKEY=%s", q; sep = ""
+      while ((getline l < key) > 0) { printf "%s%s", sep, l; sep = "\n" }
+      close(key); print q; next
+    }
+    /^HALE_VERIFY_TAG=/ { print "HALE_VERIFY_TAG=" q tag q; next }
+    /^HALE_VERIFY_SHA256_/ {
+      n = target; gsub(/-/, "_", n)
+      if (index($0, "HALE_VERIFY_SHA256_" n "=") == 1) { print "HALE_VERIFY_SHA256_" n "=" q pin q; next }
+    }
+    { print }' "$template" > "$out"
+  # the block must come out as asked: exactly one key, or none
+  local want=0 got
+  [ -n "$key" ] && want=1
+  got="$(grep -c -- '-----BEGIN PUBLIC KEY-----' "$out" || true)"
+  [ "$got" = "$want" ] || die "fill_block left $got keys in $out (wanted $want)"
 }
+
+# The installer as it will be once a key is published: install.sh with a
+# release key of its own in the block, written as site-pins writes it. Every
+# case's installer is made from this, so each replaces a populated,
+# multi-line key block, and the no-key case empties it.
+"$HALE_RELEASE_SIGN" keygen "$t/published" >/dev/null
+fill_block "$here/public/install.sh" "$t/published.sh" "$t/published.pub.pem" v0.0.0-published \
+  0000000000000000000000000000000000000000000000000000000000000000
+grep -q "^HALE_RELEASE_PUBKEY='-----BEGIN PUBLIC KEY-----\$" "$t/published.sh" \
+  || die "the published-key template does not carry its key as site-pins prints it"
+
+# A case's installer: the published template with this case's key block.
+installer() { fill_block "$t/published.sh" "$@"; }
 
 run_cases() {   # <verifier binary> <shell command…>: one line per case
   local vbin="$1"; shift
