@@ -1,18 +1,36 @@
 ---
 import Base from '../layouts/Base.astro';
 import Field from '../components/Field.astro';
-import { releaseKey } from '../lib/release-key';
+import { keyFile, releaseKey } from '../lib/release-key';
+// What this page says follows what the installer carries: with a key, the
+// key and the checks made against it; without one, that downloads are
+// checked against their sha256 alone, and what changes once it has one.
 const key = releaseKey();
+const file = keyFile() !== null;
 ---
-<Base title="Release keys" description="The key every Hale release is signed with, and what the installer checks.">
+<Base
+  title="Release keys"
+  description={key
+    ? 'The key every Hale release is signed with, and what the installer checks.'
+    : 'The Hale release key, once the installer carries one, and what the installer checks.'}
+>
   <Field />
   <section class="wrap page">
     <div class="page-head">
       <h1>Release keys</h1>
-      <p class="lede">
-        Every Hale release is signed with ML-DSA-65 (FIPS 204), a post-quantum
-        signature. This is the key the installer checks a download against.
-      </p>
+      {key ? (
+        <p class="lede">
+          Every Hale release is signed with ML-DSA-65 (FIPS 204), a post-quantum
+          signature. This is the key the installer checks a download against.
+        </p>
+      ) : (
+        <p class="lede">
+          Hale releases are to be signed with ML-DSA-65 (FIPS 204), a
+          post-quantum signature. Once the installer carries the release key,
+          this page publishes it as the key the installer checks a download
+          against.
+        </p>
+      )}
     </div>
     <div class="prose">
       {key ? (
@@ -29,20 +47,34 @@ const key = releaseKey();
         <>
           <h2>The release key</h2>
           <p>
-            The release key has not been published yet. Until it is, the
-            installer checks each download against its published sha256
-            only, and says so when it does.
+            {file ? (
+              <>The key file is at <a href="/release/pubkey">/release/pubkey</a>, but the installer does not carry the key yet.</>
+            ) : (
+              <>This site does not publish a release key yet.</>
+            )}
+            {' '}Until the installer carries it, the installer checks each
+            download against its published sha256 alone, and says so when it
+            does. It checks no signature, and a release without one installs.
           </p>
         </>
       )}
 
       <h2>What the installer verifies</h2>
-      <p>
-        <code>curl -fsSL https://hale-lang.org/install.sh | sh</code> carries
-        the release key itself, and a sha256 for <code>hale-verify</code>, a
-        small static verifier every release ships for each platform. Before it
-        installs anything, the installer:
-      </p>
+      {key ? (
+        <p>
+          <code>curl -fsSL https://hale-lang.org/install.sh | sh</code> carries
+          the release key itself, and a sha256 for <code>hale-verify</code>, a
+          small verifier every release ships for each platform. Before it
+          installs anything, the installer:
+        </p>
+      ) : (
+        <p>
+          Once <code>curl -fsSL https://hale-lang.org/install.sh | sh</code>
+          carries the release key, it also carries a sha256 for <code>hale-verify</code>,
+          a small verifier every release ships for each platform. From then
+          on, before it installs anything, the installer:
+        </p>
+      )}
       <ol>
         <li>downloads the toolchain archive and its <code>.sha256</code>, and checks the one against the other;</li>
         <li>downloads <code>hale-verify</code> for your platform from the release the installer names, and checks it against the sha256 the installer pins;</li>
@@ -50,20 +82,23 @@ const key = releaseKey();
         <li>checks the archive's signature (<code>.sig</code>) against the installer's key, with that verifier.</li>
       </ol>
       <p>
-        It unpacks the archive only when every check holds. Anything that does
-        not match stops the install, and the message says which file and what
-        it expected. A release published before releases were signed has no
-        signature; the installer refuses it unless you set <code>HALE_ALLOW_UNSIGNED_TOOLCHAIN=1</code>,
-        and then checks it
-        against its sha256 alone and says so. A signature that does not verify
-        is refused regardless.
+        {key ? 'It' : 'From then on, it'} unpacks the archive only when every check holds.
+        Anything that does not match stops the install, and the message says
+        which file and what it expected. A release published before releases
+        were signed has no signature; the installer refuses it unless you set <code>HALE_ALLOW_UNSIGNED_TOOLCHAIN=1</code>,
+        and then checks it against its sha256 alone and says so. A signature
+        that does not verify is refused regardless.
       </p>
-      <p>To check an archive by hand, with a <code>hale-verify</code> you trust:</p>
-      <pre><code>hale-verify hale-release-pubkey.pem hale-&lt;version&gt;-&lt;triple&gt;.tar.gz hale-&lt;version&gt;-&lt;triple&gt;.tar.gz.sig</code></pre>
+      {key && (
+        <>
+          <p>To check an archive by hand, with a <code>hale-verify</code> you trust:</p>
+          <pre><code>hale-verify hale-release-pubkey.pem hale-&lt;version&gt;-&lt;triple&gt;.tar.gz hale-&lt;version&gt;-&lt;triple&gt;.tar.gz.sig</code></pre>
+        </>
+      )}
 
       <h2>How a key change is announced</h2>
       <p>
-        The release key is the file <code>release/pubkey</code> in the hale
+        The release key {key ? 'is' : 'will be'} the file <code>release/pubkey</code> in the hale
         repository, so a new key is a change to that file, made in the open
         and reviewed like any other change. The tooling refuses to write a new
         key over an existing one; replacing the key means removing the old one
