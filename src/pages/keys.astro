@@ -1,0 +1,83 @@
+---
+import Base from '../layouts/Base.astro';
+import Field from '../components/Field.astro';
+import { releaseKey } from '../lib/release-key';
+const key = releaseKey();
+---
+<Base title="Release keys" description="The key every Hale release is signed with, and what the installer checks.">
+  <Field />
+  <section class="wrap page">
+    <div class="page-head">
+      <h1>Release keys</h1>
+      <p class="lede">
+        Every Hale release is signed with ML-DSA-65 (FIPS 204), a post-quantum
+        signature. This is the key the installer checks a download against.
+      </p>
+    </div>
+    <div class="prose">
+      {key ? (
+        <>
+          <h2>The release key</h2>
+          <ul class="facts">
+            <li><b>Key ID</b><p><code>{key.keyId}</code>, as <code>hale-verify</code> names it when a signature holds.</p></li>
+            <li><b>Fingerprint</b><p><code>{key.fingerprint}</code>: the SHA-256 of the key's SubjectPublicKeyInfo (DER).</p></li>
+            <li><b>Key file</b><p><a href="/release/pubkey">/release/pubkey</a> (PEM). The same key is <code>release/pubkey</code> in the <a href="https://github.com/hale-lang/hale/blob/main/release/pubkey">hale repository</a> and ships with each release as <code>hale-release-pubkey.pem</code>.</p></li>
+          </ul>
+          <pre><code>{key.pem}</code></pre>
+        </>
+      ) : (
+        <>
+          <h2>The release key</h2>
+          <p>
+            The release key has not been published yet. Until it is, the
+            installer checks each download against its published sha256
+            only, and says so when it does.
+          </p>
+        </>
+      )}
+
+      <h2>What the installer verifies</h2>
+      <p>
+        <code>curl -fsSL https://hale-lang.org/install.sh | sh</code> carries
+        the release key itself, and a sha256 for <code>hale-verify</code>, a
+        small static verifier every release ships for each platform. Before it
+        installs anything, the installer:
+      </p>
+      <ol>
+        <li>downloads the toolchain archive and its <code>.sha256</code>, and checks the one against the other;</li>
+        <li>downloads <code>hale-verify</code> for your platform from the release the installer names, and checks it against the sha256 the installer pins;</li>
+        <li>checks the verifier's own signature against the installer's key;</li>
+        <li>checks the archive's signature (<code>.sig</code>) against the installer's key, with that verifier.</li>
+      </ol>
+      <p>
+        It unpacks the archive only when every check holds. Anything that does
+        not match stops the install, and the message says which file and what
+        it expected. A release published before releases were signed has no
+        signature; the installer refuses it unless you set <code>HALE_ALLOW_UNSIGNED_TOOLCHAIN=1</code>,
+        and then checks it
+        against its sha256 alone and says so. A signature that does not verify
+        is refused regardless.
+      </p>
+      <p>To check an archive by hand, with a <code>hale-verify</code> you trust:</p>
+      <pre><code>hale-verify hale-release-pubkey.pem hale-&lt;version&gt;-&lt;triple&gt;.tar.gz hale-&lt;version&gt;-&lt;triple&gt;.tar.gz.sig</code></pre>
+
+      <h2>How a key change is announced</h2>
+      <p>
+        The release key is the file <code>release/pubkey</code> in the hale
+        repository, so a new key is a change to that file, made in the open
+        and reviewed like any other change. The tooling refuses to write a new
+        key over an existing one; replacing the key means removing the old one
+        on purpose first. When the key changes:
+      </p>
+      <ul>
+        <li>the release notes of the first release signed with the new key say so, and give its key ID and fingerprint;</li>
+        <li>this page and the installer change to the new key together, since the page is built from the installer's copy;</li>
+        <li>the key it replaces stays listed on this page with the releases it signed, so archives signed earlier can still be checked.</li>
+      </ul>
+      <p>
+        A key ID or fingerprint that appears anywhere else, and not here or in
+        a release's notes, is not the release key.
+      </p>
+    </div>
+  </section>
+</Base>

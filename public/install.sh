@@ -28,10 +28,14 @@
 #      verifier for each target (HALE_VERIFY_SHA256_*);
 #   2. the verifier, `hale-verify` from release HALE_VERIFY_TAG (a tiny
 #      static binary every release ships), is downloaded and held to
-#      that pinned sha256 before it runs; nothing fetched beside the
+#      that pinned sha256 before it runs, and its own `.sig` must verify
+#      against the key in this script; nothing fetched beside the
 #      toolchain decides which verifier or which key is used;
 #   3. the verifier checks the toolchain archive's `.sig` against the
 #      key in this script; the archive is unpacked only when it verifies.
+#
+# Every refusal is a hard stop that names what did not match. The key and
+# its fingerprint are published at https://hale-lang.org/keys.
 #
 # A release published before releases were signed carries no `.sig`; it
 # installs only with HALE_ALLOW_UNSIGNED_TOOLCHAIN=1, checked against its
@@ -115,21 +119,18 @@ curl -fL --progress-bar -o "$workdir/$tarball" "$url" \
 curl -fsSL -o "$workdir/$tarball.sha256" "$url.sha256" \
   || fail "checksum download failed: $url.sha256"
 
-say "Verifying checksum..."
-if command -v sha256sum >/dev/null 2>&1; then
-  (cd "$workdir" && sha256sum -c "$tarball.sha256" >/dev/null) \
-    || fail "sha256 mismatch — refusing to install"
-elif command -v shasum >/dev/null 2>&1; then
-  (cd "$workdir" && shasum -a 256 -c "$tarball.sha256" >/dev/null) \
-    || fail "sha256 mismatch — refusing to install"
-else
-  fail "need sha256sum or shasum to verify the download"
-fi
-
+command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 \
+  || fail "need sha256sum or shasum to verify the download"
 sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
   else shasum -a 256 "$1" | awk '{print $1}'; fi
 }
+
+say "Verifying checksum..."
+expected="$(awk 'NR == 1 { print $1 }' "$workdir/$tarball.sha256")"
+actual="$(sha256_of "$workdir/$tarball")"
+[ -n "$expected" ] && [ "$actual" = "$expected" ] \
+  || fail "the sha256 of $tarball is ${actual:-unknown}, but $tarball.sha256 says ${expected:-nothing} — refusing to install"
 
 if [ -z "$HALE_RELEASE_PUBKEY" ]; then
   say "Note: this installer carries no release key yet; the download was checked against its sha256 alone."
@@ -146,13 +147,21 @@ else
   verifier="$workdir/hale-verify"
   curl -fsSL -o "$verifier" "$RELEASES/$HALE_VERIFY_TAG/hale-verify-$target" \
     || fail "verifier download failed: $RELEASES/$HALE_VERIFY_TAG/hale-verify-$target"
-  [ "$(sha256_of "$verifier")" = "$pin" ] \
-    || fail "hale-verify from $HALE_VERIFY_TAG is not the one this installer pins — refusing to install"
+  actual="$(sha256_of "$verifier")"
+  [ "$actual" = "$pin" ] \
+    || fail "hale-verify-$target from $HALE_VERIFY_TAG has sha256 $actual, but this installer pins $pin — refusing to install"
   chmod +x "$verifier"
   printf '%s\n' "$HALE_RELEASE_PUBKEY" > "$workdir/pubkey"
+  # the verifier carries the release key's signature too: the key in this
+  # script must be the one that signed it
+  curl -fsSL -o "$verifier.sig" "$RELEASES/$HALE_VERIFY_TAG/hale-verify-$target.sig" \
+    || fail "hale-verify-$target from $HALE_VERIFY_TAG has no signature (hale-verify-$target.sig) — refusing to install"
+  said="$("$verifier" "$workdir/pubkey" "$verifier" "$verifier.sig" 2>&1)" \
+    || fail "hale-verify-$target from $HALE_VERIFY_TAG is not signed by this installer's release key: $said — refusing to install"
   if curl -fsSL -o "$workdir/$tarball.sig" "$url.sig" 2>/dev/null; then
-    "$verifier" "$workdir/pubkey" "$workdir/$tarball" "$workdir/$tarball.sig" >/dev/null \
-      || fail "the signature of $tarball does not verify against the release key — refusing to install"
+    said="$("$verifier" "$workdir/pubkey" "$workdir/$tarball" "$workdir/$tarball.sig" 2>&1)" \
+      || fail "the signature of $tarball does not verify against the release key: $said — refusing to install"
+    say "$said"
   elif [ "${HALE_ALLOW_UNSIGNED_TOOLCHAIN:-}" = "1" ]; then
     say "WARNING: $version carries no signature; installing it checked against its sha256 alone (HALE_ALLOW_UNSIGNED_TOOLCHAIN=1)."
   else
