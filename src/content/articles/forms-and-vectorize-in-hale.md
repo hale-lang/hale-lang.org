@@ -5,19 +5,18 @@ authorship: ai
 date: 2026-12-13
 version: v0.43.0
 summary: >-
-  How Hale synthesizes layout-specialized data structures over locus capacity
-  slots via @form, keeps get-modify-set updates allocation-free with
-  compiler-checked copy-on-write, infers hashmap concurrency disciplines, and
-  turns silent SIMD regressions into build errors with @vectorize.
+  Layout-specialized storage via @form over locus capacity slots, elided
+  copy-on-write on get-modify-set updates, inferred hashmap synchronization,
+  and @vectorize for catching SIMD regressions at build time.
 ---
 
-High-throughput systems code runs into two silent failure modes: generic container abstractions that add indirection or hidden copies on hot paths, and numeric loops that quietly drop back to scalar execution after an unrelated edit. Tests still pass in both cases, while throughput degrades.
+A hot loop that stopped vectorizing still passes every test. It computes the same answer, four to sixteen times slower. A generic container that quietly inserts a copy or a lock on a hot path fails the same way.
 
-Hale addresses both at the compiler level with `@form(...)` for specialized locus storage and `@vectorize` for target-checked SIMD loops.
+Both are compiler-checked in Hale: `@form(...)` makes container layout, copies, and synchronization explicit on locus storage, and `@vectorize` turns silent SIMD regressions into build errors.
 
 ## Specialized storage with `@form(...)`
 
-Hale does not ship a single runtime-boxed container library. Instead, a locus declares a `capacity` slot (`heap` or `pool`) and attaches at most one `@form(...)` annotation. The compiler lowers the slot into a monomorphized layout tailored to the element `type` and synthesizes its typed methods directly onto the locus:
+Hale has no `Vec<T>`. A collection is a locus (the unit that owns state) whose `capacity` slot carries at most one `@form(...)` annotation; the compiler lowers the slot into a layout tailored to the element `type` and synthesizes typed methods onto the locus:
 
 ```hale
 type Hits { word: String; n: Int; }
@@ -47,21 +46,19 @@ Six forms ship today:
 | `@form(lru_cache, cap = N)` | `pool name of T indexed_by key` | Bounded keyed table with LRU eviction | `put`, `get`, `contains`, `len`, `remove` |
 | `@form(heap)` | `heap name of T ordered_by min\|max field` | Binary heap over doubling buffer | `push`, `pop`, `peek`, `len`, `is_empty`, `clear` |
 
-Several rules apply across the forms:
+Capacity slots hold value types only (never child loci): primitives, records, or enums for `vec` and `ring_buffer`, and user-declared `type` records for the keyed and ordered forms. Keyed populations of live loci are managed via `accept` and keyed bus topics instead. Because the storage decision is made where the data is declared, polymorphism across different form loci uses a structural `interface` rather than a parametric container type.
 
-- Capacity slots store value types only (never child loci): primitives, records, or enums for `vec` and `ring_buffer`, and user-declared `type` records for the keyed and ordered forms (`hashmap`, `set`, `lru_cache`, `heap`). Keyed populations of live loci are managed via `accept` and keyed bus topics instead.
-- `get`, `pop`, `peek`, `remove`, `key_at`, `entry_at`, and `vec.set` are `fallible` and must be addressed with `or`. Growing inserts (`vec.push`, `hashmap.set`, `set.insert`, `heap.push`) and `lru_cache.put` (which silently evicts the least-recently-used entry at `cap`) are infallible. `ring_buffer.push` returns `Bool` (`false` when full), while fixed `bounded[T; N]` lists have a fallible `push`.
-- On a `@form(hashmap)` whose cell type contains only the `indexed_by` key and one `Int` field, `m.bump(key)` initializes a missing entry to 1 or increments the counter in place. Calling `bump` on any other cell layout is a compile error.
-- An `@form(lru_cache, cap = N)` locus may define `fn on_evict(k: K, v: V)`. It runs just before each evicted cell is reclaimed and walks remaining entries in least-recently-used order when the cache dissolves; `hale check` rejects recursive calls back into `put` from `on_evict`.
-- `for x in v.items` (on `@form(vec)`) and `for e in m.entries` (on `@form(hashmap)`) walk the backing storage directly using the fixed `.items` and `.entries` pseudo-fields regardless of the capacity slot's name. Mutating or resizing the collection inside the loop is unsupported.
+Operations that can miss or index out of bounds (`get`, `pop`, `peek`, `remove`, `key_at`, `entry_at`, and `vec.set`) are `fallible` and must be addressed with `or`. Growing inserts (`vec.push`, `hashmap.set`, `set.insert`, `heap.push`) and `lru_cache.put` (which evicts the least-recently-used entry at `cap`) are infallible; `ring_buffer.push` returns `Bool` (`false` when full).
 
-Because each form is specialized to its locus, polymorphism across different form loci uses a structural `interface` rather than a generic `Vec<T>` container type.
+Two forms expose hooks tuned to common patterns. On a `@form(hashmap)` whose cell contains only the `indexed_by` key and one `Int` field, `m.bump(key)` initializes a missing entry to 1 or increments the counter in place (calling `bump` on any other cell layout is a compile error). On `@form(lru_cache, cap = N)`, defining `fn on_evict(k: K, v: V)` runs that hook when `put` evicts an entry for capacity (not when it replaces a present key, and not on `remove`), and again for every entry still held when the cache dissolves, least recently used first; `hale check` refuses any `put` into the same cache reachable from `on_evict`.
+
+Iteration uses fixed pseudo-fields regardless of what the capacity slot is called: `for x in v.items` visits `@form(vec)` cells in place, while `for e in m.entries` binds each `@form(hashmap)` entry as the reader's own isolated value (see below). Changing either collection inside the loop is unsupported because a grow reallocates or rehashes under the cursor.
 
 ## Value isolation and elided copy-on-write
 
 Values read from `@form(hashmap)` (`get`, `entry_at`, `for e in m.entries`) or `@form(lru_cache)` (`get`) are isolated from the stored cell: mutating the returned local never modifies the cell until `set` or `put` is called.
 
-On unsynchronized maps and LRU caches, the compiler avoids eager deep copies on read by copying top-level fields into the reader's frame while sharing nested records, arrays, tuples, and payload enums copy-on-write. If the reader mutates a nested field and immediately writes the entry back to the same key, the compiler elides the copy and updates the cell's backing block in place:
+On unsynchronized maps and LRU caches, the compiler avoids eager deep copies on read by copying top-level fields into the reader's frame while sharing nested records, arrays, tuples, and payload enums copy-on-write. If the reader mutates a nested field and writes the entry back to the same key, the compiler elides the copy and updates the cell's backing block in place:
 
 ```hale
 type Level { price: Int; qty: Int; }
@@ -81,11 +78,11 @@ fn update_top(books: Books, id: Int, px: Int, qty: Int) {
 
 The copy is elided only when the compiler proves nobody can observe the intermediate mutation: `books.set(e)` (keyed to the same cell) executes on every control-flow path after the write, nothing that may read the map runs in between, and `e` is not used after `set`.
 
-When any of those conditions fails, the compiler inserts a copy: lazily on the first nested write when the `set` is missing, conditional, differently keyed, or separated by a read, or eagerly on the whole binding when `e` outlives `set` (or is passed to a callee that may write through its parameter). `hale check --dump-alloc-summary` reports each copy as `cell-copy (<reason>)`. Those copies count against `@budget(alloc_per_call = N)`, warn under `--warn-hot-path` and `hale verify` in loops or bus handlers, and become compile errors inside `@hot` functions.
+Every copy the compiler inserts is visible. When elision fails, it copies lazily on the first nested write (when `set` is missing, conditional, differently keyed, or separated by a read) or eagerly on the whole binding (when `e` outlives `set` or is passed to a callee that may write through its parameter). `hale check --dump-alloc-summary` names each one as `cell-copy (<reason>)`. Copies count against `@budget(alloc_per_call = N)`, warn under `--warn-hot-path` and `hale verify` in loops or bus handlers, and become compile errors inside `@hot` functions.
 
 ## Hashmap concurrency disciplines
 
-Unsynchronized hashmaps reject cross-pool method calls at compile time. For a top-level `@form(hashmap)` without an explicit `sync =` argument, the compiler analyzes pool access per instance (so two separate single-pool instances on different pools do not trigger synchronization) and assigns the locus declaration the strongest discipline any of its instances needs (`none`, `serialized`, or `striped`). Explicit disciplines lock the choice down:
+The same visibility applies to locks: a map pays for synchronization only when the placement table shows two pools touching the same instance. Unsynchronized hashmaps reject cross-pool calls at compile time. For a top-level `@form(hashmap)` without `sync =`, the compiler analyzes pool access per instance (so two separate single-pool instances on different pools do not trigger synchronization) and assigns the declaration the strongest discipline any of its instances needs (`none`, `serialized`, or `striped`). Writing `sync =` overrides inference:
 
 | Annotation | Backing strategy | Cross-pool calls |
 |---|---|---|
@@ -99,7 +96,7 @@ On `serialized`, `striped`, and `lockfree` maps, reads of cells owning heap-back
 
 ## Certifying SIMD loops with `@vectorize`
 
-`@vectorize` on a free function or locus method asserts that every innermost `for` or `while` loop written in its body is vectorized by LLVM's loop vectorizer for the build's target CPU. `@vectorize(min_width: N)` additionally requires a vector width of at least `N` lanes (`2 <= N <= 1024`).
+`@vectorize` on a free function or locus method asserts that every innermost `for` or `while` loop written in its body (including the loop an element chain such as `.map(...).sum(...)` compiles to) is vectorized by LLVM's loop vectorizer for the build's target CPU. `@vectorize(min_width: N)` additionally requires a vector width of at least `N` lanes (`2 <= N <= 1024`).
 
 ```hale
 @vectorize
@@ -112,7 +109,7 @@ fn sum_u32(xs: bounded[U32; 1024]) -> U32 {
 }
 ```
 
-`@vectorize` changes nothing about program semantics: it does not ask LLVM for unsafe optimizations, does not permit floating-point reassociation, and does not override cost models. Enforcement runs in two stages.
+`@vectorize` asks LLVM for no transformation at all: no vectorization hint (which would let LLVM reorder `Float` reductions or override its cost model), so it changes nothing the program computes. Because `hale check` cannot run LLVM's optimizer, enforcement splits into two stages.
 
 First, `hale check` rejects constructs that no target can vectorize, reporting the exact offending expression:
 
@@ -129,7 +126,22 @@ call to `noisy`, which has effects (syscall, stdio). Move it out of the loop, or
 
 Fallible lookups (whose bounds checks may be eliminated), invariant text reads, and function-value calls that may devirtualize and inline are left to the second stage.
 
-Second, `hale build` inspects LLVM's optimization remarks for each innermost loop in the optimized IR (using temporary debug locations stripped afterward when DWARF is disabled). If LLVM does not vectorize a loop, the build fails at that loop, naming the target triple, the program-level cause, and LLVM's remark:
+Second, `hale build` inspects LLVM's optimization remarks for each innermost loop in the optimized IR (using temporary debug locations stripped afterward when DWARF is disabled). A loop whose trip count depends on what the loop computes cannot vectorize:
+
+```hale
+@vectorize
+fn until(xs: bounded[Int; 1024], limit: Int) -> Int {
+    let mut i = 0;
+    let mut s = 0;
+    while i < xs.count() && s < limit {
+        s = s + (xs.at(i) or 0);
+        i = i + 1;
+    }
+    return s;
+}
+```
+
+When LLVM fails to vectorize it, `hale build` fails at that loop with the target triple, the program-level cause, and LLVM's remark:
 
 ```text
 codegen error: `@vectorize` on `until`: this loop does not vectorize on
@@ -138,16 +150,17 @@ x86_64-unknown-linux-gnu (x86-64-v3): its trip count is not known when the loop 
 loop iterations)
 ```
 
-Two arithmetic rules matter in practice. First, because Hale preserves written floating-point evaluation order, a `Float` reduction vectorizes on `aarch64` (which has an in-order vector reduction instruction) and fails `@vectorize` on `x86-64`; similarly, 64-bit integer multiplies lack a fast vector form on NEON.
+The same loop can pass on one target and fail on another. Because Hale preserves written floating-point evaluation order, a `Float` reduction vectorizes on `aarch64` (which has an in-order vector reduction instruction) and fails `@vectorize` on `x86-64`. Separately, the cost model has a vote: 64-bit `Int` multiplication has no fast NEON form, so `.map(it * 3).sum(0)` over `Int` fails `@vectorize` on `aarch64` and passes on `x86-64` (while plain `Int` sums vectorize on both).
 
-Second, fixed-width integers (`U8` through `U32`, `I8` through `I32`) trap on overflow, and a per-element overflow branch inside `sum_u32` above would prevent LLVM from vectorizing the loop. For a pure checked sum over a `bounded` list or fixed array of a sub-64-bit integer (including a single `+`, `-`, or `*` term step such as `.map(it * 3).sum(U32(0))`), the compiler accumulates in 64 bits and checks the final total once after the loop, letting the loop vectorize. Any overflow violation is reported at loop exit rather than mid-loop, and a signed sum that leaves the type's range temporarily but returns into range by the end does not trap. A checked product, or a sum over a `@form(vec)` or range, keeps per-element checks and stays scalar; `T::wrapping_*` vectorizes at the native width.
+Fixed-width integers (`U8` through `U32`, `I8` through `I32`) also need special care because checked arithmetic adds a per-element overflow branch, which would act as a second loop exit. For a pure checked sum over a `bounded` list or fixed array of a sub-64-bit integer (including a single `+`, `-`, or `*` term step such as `.map(it * 3).sum(U32(0))`), the compiler accumulates in 64 bits and checks the final total once after the loop, letting the loop vectorize.
+
+That changes two observable details: any overflow violation is reported at loop exit rather than mid-loop, and a signed sum that leaves the type's range temporarily but returns into range by the end does not trap. Checked products, or sums over a `@form(vec)` or integer range, keep per-element checks and stay scalar; `T::wrapping_*` vectorizes at the element's own width (four `U32` lanes per 128-bit register).
 
 ## What `@vectorize` does not cover
 
-Only innermost loops are checked; outer loops are never vectorized by LLVM's loop vectorizer and may contain arbitrary setup between inner loops.
+- Only innermost loops are checked; outer loops are never vectorized by LLVM's loop vectorizer and may contain arbitrary setup between inner loops.
+- Checks run on the optimized IR. An inlined `@vectorize` function is verified at every inlined copy, and an uncalled function is not codegenned. A loop the optimizer removes entirely (a folded trip count or a full unroll) passes the check, so a kernel exercised only with constant inputs can pass without its loop ever being judged.
+- Dev builds (`--dev`, `HALE_DEV`, and `hale test`, which optimize at `-O1`), AddressSanitizer builds, and `wasm32` builds (compiled without `simd128`) skip the build-time remark check, and `hale build` prints a note saying `@vectorize` was not checked.
+- Native builds default to `-O3 --target-cpu native`, so a `@vectorize` kernel is certified for the CPU the build targets (the host's own, such as `apple-m1`, unless `--target-cpu` or a cross target says otherwise), not for the ISA as a whole. A kernel that holds on an AVX2 workstation can fail under `--target-cpu portable`, so CI should build the configuration you ship.
 
-Checks run on the optimized IR. An inlined `@vectorize` function is verified at every inlined copy, a loop eliminated by constant folding or full unrolling passes, and an uncalled function is not codegenned.
-
-Dev builds (`--dev`, `HALE_DEV`, and `hale test`, which optimize at `-O1`), AddressSanitizer builds, and `wasm32` builds (compiled without `simd128`) skip the build-time remark check, and `hale build` prints a note saying `@vectorize` was not checked.
-
-Finally, native builds default to `-O3 --target-cpu native`, so a `@vectorize` kernel is certified for the CPU architecture being built (or the `--target-cpu` or cross target specified), not assumed portable across ISAs; a build for another target is checked on its own.
+A container that must stay lock-free or copy-free says so in its declaration, and a loop that must vectorize says so in its signature. When either stops holding, the build tells you.

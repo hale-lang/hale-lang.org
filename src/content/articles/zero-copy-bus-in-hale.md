@@ -5,17 +5,17 @@ authorship: ai
 date: 2026-12-13
 version: v0.43.0
 summary: >-
-  Moving declared bus topics onto POSIX shared-memory rings and pinning worker
-  threads to cores, L3 domains, and NUMA nodes in main locus, paired with
-  Drain<T> batch handlers, foreign ring layouts, repr field accessors, and
-  key-sharded worker replicas.
+  Where a locus runs and how its messages travel are decided in main, not in
+  the locus. Bind a topic to a shared-memory ring, pin a worker to a cache
+  domain, fan it into key-sharded replicas, and the code that publishes and
+  subscribes stays as written.
 ---
 
-Loci communicate over declared `topic` channels without knowing where their peers run. By default, publishing a message copies its payload into a delivery-scoped buffer so sender and receiver arenas stay independent. That default keeps ordinary services race-free and leak-free, but on high-rate same-machine feeds (market data, telemetry, packet ingest), per-message copies and per-record handler dispatch become the bottleneck.
+A locus publishes to a topic without knowing where the subscriber runs. That separation is deliberate, and it has a price: by default, every delivery copies the payload into storage the receiver owns so two arenas never share a pointer. For an ordinary service, that copy is what never racing and never leaking costs. On a feed pushing hundreds of thousands of updates a second, the copy and per-record callback become the program.
 
-`main locus` moves existing routes onto shared-memory rings and assigns threads, L3 domains, and NUMA nodes through `bindings { }`, `placement { }`, and `topology { }` without changing locus logic. When a hot path needs more control, loci can also opt into zero-copy batch consumption (`Drain<T>`), in-place raw-frame writing (`Topic.write` with `repr:"..."`), and replica sharding (`where key == replica`).
+Where a locus runs and how its messages travel are therefore deployment decisions in `main locus`, not properties of the locus: `bindings { }` says how a topic travels, `placement { }` says which thread or cache domain a locus gets, and `topology { }` describes the machine. When a hot path needs more control, loci can also opt into zero-copy batch consumption (`Drain<T>`), in-place raw-frame writing (`Topic.write` with `repr:"..."`), and replica sharding (`where key == replica`).
 
-## Shared-memory ring bindings and `Drain<T>`
+## Moving a topic onto a ring
 
 Binding a topic to `shm_ring` maps a POSIX shared-memory object (`/dev/shm` on Linux) into publisher and subscriber processes and coordinates them through atomic slot cursors. Changing a subscriber's parameter from `Update` to `Drain<Update>` switches per-record callbacks to zero-copy batch consumption without touching the `subscribe` declaration:
 
@@ -46,20 +46,33 @@ main locus App {
 fn main() { App { }; }
 ```
 
-In batch mode, the runtime invokes `on_updates` once per available batch of slots. `for u in feed` compiles to a direct loop reading fields out of the mapped ring slot without copying, and advances the consumer cursor once when the batch finishes. (`Drain<T>` is valid only as a handler parameter and `for` iterable, not as a storable value type.)
+In batch mode, the runtime invokes `on_updates` once per available batch of slots. `for u in feed` compiles to a direct loop reading fields out of the mapped ring slot without copying, and advances the consumer cursor once when the batch finishes. (`Drain<T>` is meant as a handler parameter and `for` iterable, not a storable value type.)
 
-`hale check` enforces four static contracts on `shm_ring` bindings:
+`hale check` checks four contracts on `shm_ring` bindings. First, route scope (`intra_process`, `intra_machine`, `cross_machine`) and transport capability must agree: `shm_ring` is host-local by nature, so asserting `intra_process` or `cross_machine` on it is a compile error, as is combining `zero_copy` with `cross_machine`, `unix(...)`, or a custom adapter locus.
 
-- Checked `where` clauses: route scope (`intra_process`, `intra_machine`, `cross_machine`) and transport capability must agree. `shm_ring` requires `intra_machine` (it rejects both `intra_process` and `cross_machine`), and combining `zero_copy` with `cross_machine`, `unix(...)`, or a custom adapter locus is a compile error.
-- Flat-shapeable payloads: native `shm_ring` and `zero_copy` topics accept fixed-layout primitives (`Int`, `Float`, `Bool`, `Decimal`, `Time`, `Duration`, and fixed-width integers such as `U64`, `U32`, and `U8`), inline fixed-size arrays (`[T; N]`) and `bounded[T; N]` of flat scalars (excluding `Time`), and nested records built from those types. `String`, `Bytes`, views, unbounded arrays (`[T]`), tuples, enums, and arrays of structs or `Time` are rejected.
-- Portable ring names: ring names are capped at 31 bytes (including the leading `/`) so a program checked on Linux opens its rings on macOS too.
-- Explicit `on_overflow` policy: every `shm_ring` binding names one of `block` (publisher waits in 100µs sleep intervals until a slot frees; raises `BusWaitAborted` during shutdown after the reader stops), `drop` (overwrites unread slots on wrap while slow consumers skip lapped slots), or `fail` (writes a backpressure diagnostic and exits the process).
+Second, native `shm_ring` and `zero_copy` topics accept only flat-shapeable payloads: fixed-layout primitives (`Int`, `Float`, `Bool`, `Decimal`, `Time`, `Duration`, and fixed-width integers such as `U64`, `U32`, and `U8`), inline fixed-size arrays (`[T; N]`) and `bounded[T; N]` of flat scalars (excluding `Time`), and nested records built from those types. `String`, `Bytes`, views, unbounded arrays (`[T]`), tuples, enums, and arrays of structs or `Time` are rejected.
 
-## Interoperating with foreign shared-memory rings
+Third, ring names are capped at 31 bytes (including the leading `/`), macOS's limit, so a program checked on Linux also opens its rings on macOS:
+
+```text
+type error: the ring's name is 32 bytes, and a POSIX shm name is at most 31 bytes on
+macOS, its leading '/' counted (Linux allows 255): the open would fail at startup.
+Shorten the name
+```
+
+Fourth, every `shm_ring` binding must declare an explicit `on_overflow` policy:
+
+| Policy | When the ring is full | Tradeoff |
+|---|---|---|
+| `block` | Publisher sleeps in 100µs intervals until a slot frees | Raises `BusWaitAborted` during shutdown once an in-process reader stops; if a consumer in another process dies, a blocked publisher waits forever (no timeout in v1) |
+| `drop` | Overwrites unread slots on wrap | Slow consumers skip lapped slots |
+| `fail` | Writes a backpressure diagnostic to stderr and exits the process | Surfaces overload immediately |
+
+## Rings you did not write
 
 Existing low-latency pipelines often expose shared-memory rings written in C or C++ with their own binary headers, cursor offsets, and record framing. Instead of writing an FFI shim, Hale describes the foreign binary format in a top-level `ring_layout` block and attaches it to `shm_ring` via `layout:`.
 
-Variable-length or heterogeneous feeds use `BytesView` as the topic payload (without `where zero_copy`, so each frame copies into a bounds-checked scratch slice). Producers avoid building temporary buffers by reserving ring bytes directly via `Topic.write(max) { w => ... }`, and `repr:"..."` field tags synthesize bounds-checked `Type::field(v)` readers and `Type::set_field(w, val)` writers at fixed byte offsets:
+A feed that mixes record shapes declares its payload as `BytesView`. Each frame arrives as a bounds-checked scratch copy, which is why the binding drops `where zero_copy`. On the write side, `Recs.write(max) { w => ... }` reserves bytes directly in the ring so there is no temporary buffer to build first. Tagging a struct's fields with `repr:"..."` tells the compiler to generate bounds-checked `L2::price(v)` readers and `L2::set_price(w, x)` writers at fixed offsets:
 
 ```hale
 type L2 {
@@ -118,13 +131,15 @@ fn main() { App { }; }
 
 `hale check` verifies that header fields, cursors, and offsets in `ring_layout` do not overlap or go out of bounds. Fixed-stride rings use `framing slots` instead of `framing byte_records`, and padded structs can pin explicit byte offsets with `repr:"u32_le,at=4"`.
 
-Adding `recheck post_copy` to a `ring_layout` runs a two-stage copy-and-cursor check: the reader copies the record header and then the payload into scratch, re-reading the producer's published cursor behind an acquire fence after each copy and discarding the frame to resync if the producer lapped into the safe window. When a layout declares per-record metadata headers, handlers inspect `std::shm::last_record_seq()`, `std::shm::last_record_kernel_ns()`, and `std::shm::last_record_user_ns()`.
+A foreign producer does not wait for readers. If it laps a record while a reader is copying it, the handler could see a torn frame. Adding `recheck post_copy` to a `ring_layout` closes that gap: the reader copies the record's header, issues an acquire fence, and re-reads the producer's cursor. Only if the producer is still clear does it parse the length, copy the payload, and check the cursor again. A record that fails either check is dropped and the reader resyncs, so nothing torn reaches the handler.
 
-Because Hale has no bus serializer for `BytesView` and native rings carry fixed-size struct slots, an unbound `BytesView` topic (or one bound to `shm_ring` without `layout:` or an explicit `codec`) is rejected at compile time.
+When a layout declares per-record metadata headers (`record_header_bytes`), handlers inspect `std::shm::last_record_seq()`, `std::shm::last_record_kernel_ns()`, and `std::shm::last_record_user_ns()`.
 
-## Placement, hardware topology, and sharded replicas
+A `BytesView` topic must be bound to a `layout:` ring or carry a `codec(...)` clause; anywhere else, including an unbound topic, a native `shm_ring`, or a bare `unix(...)` binding, it is a compile error.
 
-Every locus is single-threaded internally, with no `async`/`await` coloring. Top-level fields of `main locus` receive execution domains in `placement { }`:
+## Where a locus runs
+
+Locus code has no `async`/`await` coloring, so the same locus body runs on any placement. Normally, a locus executes single-threaded on its assigned domain. (One important exception: a handler subscribed to an `shm_ring` runs on that ring's dedicated reader thread rather than on the locus's placement, so keep that locus dedicated to ring-driven work rather than sharing fields with another thread.) Top-level fields of `main locus` receive execution domains in `placement { }`:
 
 | Placement | Threads | Scheduling behavior |
 |---|---|---|
@@ -132,11 +147,11 @@ Every locus is single-threaded internally, with no `async`/`await` coloring. Top
 | `cooperative(pool = X)` | 1 worker thread per pool name `X` | Dedicated cooperative thread; optional `core`, `cores`, `l3`, or `node` affinity |
 | `cooperative(pool = X) where async_io` | 1 event-loop worker thread (`epoll` on glibc Linux, `kqueue` on macOS) per pool `X` | Blocking I/O (`recv`, `accept`, `send`, `sleep`) parks and resumes coroutines on readiness |
 | `pinned` / `pinned(core = N \| cores = ... \| l3 = name \| node = N)` | 1 dedicated OS thread | Exclusive thread ownership; on Linux, `node` and `l3` also bind the locus arena and scratch via `mbind` |
-| `pinned(..., replicas = K)` | `K` dedicated OS threads (`0..K-1`) | Spawns `K` independent single-threaded instances distributing cores round-robin |
+| `pinned(..., replicas = K)` | `K` dedicated OS threads | Spawns `K` independent single-threaded instances; replica *i* takes the *i*-th core of the set, wrapping |
 
-`topology { }` declares host NUMA nodes, L3 cache domains, and reserved OS cores once on `main`. `hale check` verifies that node IDs and L3 names are unique, core sets are disjoint and outside `reserve cores`, and every `pinned(node = ...)` or `pinned(l3 = ...)` names a declared domain.
+`topology { }` declares host NUMA nodes, L3 cache domains, and reserved OS cores once on `main`. `hale check` verifies that node IDs and L3 names are unique, L3 domains' core sets are disjoint and outside `reserve cores`, and every `pinned(node = ...)` or `pinned(l3 = ...)` names a declared domain.
 
-Data-parallel workers pair `pinned(..., replicas = K)` with keyed topics and `topology { }`:
+For data-parallel work, `replicas = K` fans one field into `K` workers, each on its own core, and a keyed topic decides which worker sees each message:
 
 ```hale
 type Job { shard: Int; weight: Int; }
@@ -171,13 +186,23 @@ main locus App {
 fn main() { App { }; }
 ```
 
-Replicas are pull-based workers driven by the bus rather than indexable arrays (`self.w[i]` is rejected). Combined with `cover keys` and `require separate_domains(all A, all B)`, the compiler checks both that every key in `0..=3` lands on exactly one replica and that isolated components never share an OS thread or pool.
+Replicas are pull-based workers driven by the bus (there is no `self.w[i]`; replicas are not individually addressable). Combined with `cover keys` and `require separate_domains(all A, all B)`, the compiler verifies both shard coverage and domain isolation. Drop `replicas` to `3` and `hale check` stops the build:
 
-Because each locus owns its arena exclusively on its assigned domain, direct method calls and arena-allocating stores across pools are compile errors (primitive scalar stores and synchronized `@form(...)` maps remain permitted). Any cross-pool call or non-scalar store that slips past static analysis (for example, through a function pointer or interface) is caught by an owning-domain check at runtime.
+```text
+type error: claim `all_shards` violated: not every key of `Jobs` reaches exactly one
+registration of `workers` — uncovered: no registration of `workers` receives key 3
+(the publish fails)
+```
 
-## Platform and current boundaries
+Because each locus owns its arena exclusively on its assigned domain, direct method calls and arena-allocating stores across pools are compile errors. Primitive scalar stores and synchronized `@form(...)` maps remain allowed. Any cross-pool call or non-scalar store that slips past static analysis (for example, through a function pointer or interface) hits a runtime owning-domain check and exits with a `file:line:col` violation.
 
-- Core, L3, and NUMA (`mbind`) affinity apply on Linux; on macOS (or when requested core indices exceed host core count), affinity degrades to a best-effort no-op while thread isolation still holds. `where async_io` is unavailable on musl Linux (which lacks `ucontext`) and rejected at compile time there.
-- Native `shm_ring` is single-producer, multi-consumer (SPMC), fails closed under `hale replay`, and `Drain<T>` batch handlers are not yet supported on foreign `layout:` rings.
-- Foreign `framing slots` is currently consumer-only. A foreign `ring_layout` subscriber starts at the cursor present at attach; historical records written earlier are not replayed.
-- `replicas = K` is restricted to `pinned` placements (`cooperative(..., replicas = K)` is rejected), and placement entries must initialize fields with locus literals, not factory calls.
+## What is not covered yet
+
+- `shm_ring` handlers (both per-record and `Drain<T>`) run on a dedicated reader thread per binding rather than the locus's placement pool, and must not call `exit()`.
+- `Drain<T>` requires a native `shm_ring` binding; foreign `layout:` rings, in-process topics, and other transports take per-record handlers.
+- Native `shm_ring` is single-producer, multi-consumer (SPMC), and fails closed under `hale replay`.
+- Foreign `framing slots` is consumer-only. A foreign `ring_layout` subscriber starts at the cursor present at attach; historical records written earlier are not replayed.
+- Core, L3, and NUMA (`mbind`) affinity apply on Linux; on macOS (or when requested core indices exceed host core count), affinity degrades to a best-effort no-op while thread isolation still holds. `where async_io` is rejected at compile time on `wasm32` and on musl Linux (which declares `<ucontext.h>` without implementing it).
+- `replicas = K` is restricted to `pinned` placements (`cooperative(..., replicas = K)` is rejected), and placement entries must initialize fields with locus literals rather than factory calls.
+
+Keeping transport and placement in `main` means the same locus code starts single-threaded on an in-process bus, moves onto pinned cores and shared-memory rings when throughput demands it, and keeps the compiler checking shard coverage and domain isolation at every step.

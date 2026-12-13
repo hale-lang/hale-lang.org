@@ -11,42 +11,44 @@ summary: >-
   transcription drift alongside an open release-acquire gap.
 ---
 
-Compile-time checks over a Hale program (vertical ownership, copy-on-delivery messaging, effects, claims, and Lean proof certificates) all rest on a C runtime (`lotus`) built with pthreads and C11 atomics. If a lock-free ring buffer drops a cell under a rare thread interleaving, or a hashmap resize frees a table while another thread is still reading it, higher-level proofs cannot rescue the binary.
+Every proof Hale makes about a program (vertical ownership, copy-on-delivery messaging, effects, claims, and the Lean re-check of its claims) assumes the runtime underneath it is correct.
 
-ThreadSanitizer and stress tests only inspect schedules a test happens to hit. Because the runtime primitives are written in C11 atomics with no syscalls on their lock-free hot paths, Hale transcribes those cross-thread protocols into twelve standalone C11 models under `verification/` and runs [GenMC](https://github.com/MPI-SWS/genmc) in CI.
+That runtime (`lotus`) is C, built with pthreads and C11 atomics. A lock-free ring that drops a cell under one rare interleaving, or a hashmap that frees its old table while another thread is still reading it, would void all of it, and no compile-time check would know.
+
+ThreadSanitizer and stress tests only inspect schedules a test happens to hit. [GenMC](https://github.com/MPI-SWS/genmc) can check the runtime's lock-free protocols exhaustively, because the primitives are plain C11 atomics with no syscalls on their hot paths. Hale transcribes those cross-thread protocols into twelve small C11 models under `verification/`, and CI runs GenMC over every one.
 
 ## Running GenMC in CI
 
-GenMC is a stateless model checker for C11 that explores all legal memory-model interleavings directly, catching data races, use-after-free, and assertion failures automatically. `verification/build_genmc.sh` builds GenMC v0.17.0 against LLVM 18, and `verification/run_genmc.sh` globs and runs every `verification/*_model.c` file, exiting non-zero on any failure.
+GenMC is a stateless model checker for C11 that explores all legal memory-model interleavings directly, catching data races, use-after-free, and assertion failures. `verification/build_genmc.sh` builds GenMC v0.17.0 against LLVM 18, and `verification/run_genmc.sh` globs and runs every `verification/*_model.c` file, exiting non-zero on any failure.
 
 In `.github/workflows/tests.yml`, the `genmc` job caches the GenMC build keyed on `build_genmc.sh` and runs `run_genmc.sh` on substrate changes and merge-group checks as part of the required merge gate.
 
 ## The twelve models
 
-The models cover both the core concurrency primitives in `lotus_arena.c` and the shared-memory observation protocol in `lotus_obs.c` / `obs_protocol.h`. State spaces stay small on purpose (typically two writers and a 2-slot table that forces one grow) because exhaustive checking grows exponentially in threads and operations, while the grow-during-write or post-during-drain interleaving is the full race surface:
+The models cover both the core concurrency primitives in `lotus_arena.c` and the shared-memory observation protocol (the SPSC ring in `lotus_arena.c`, and the manifest and mode mask in `lotus_obs.c` / `obs_protocol.h`). State spaces stay small on purpose. The hashmap model uses two writers and a 2-slot table that forces one grow, because exhaustive checking grows exponentially with threads and operations, and that one grow-during-write interleaving is the race the protocol exists to prevent:
 
-| Model | Runtime primitive mirrored | Checked status |
+| Model | What it checks (and what could go wrong) | Result (recorded) |
 |---|---|---|
-| `lockfree_hashmap_model.c` | `lotus_hashmap_*_lockfree` enter/exit writer counter, single-grower drain, `EMPTY -> CLAIMED -> COMMITTED` states | 42 executions, clean |
-| `hashmap_iter_model.c` | `lotus_hashmap_iter_next` across multi-step `enter`/`exit` with concurrent grow | 13 executions under `--sc`; open RA gap (below) |
-| `mailbox_model.c` | `lotus_mailbox_*` / `lotus_mpsc_ring_*` lock-free Vyukov MPSC ring and `parked` wakeup handshake | 10 executions, clean |
-| `coop_pool_model.c` | Classic cooperative pool consumer path over the same Vyukov MPSC ring (excludes `async_io`) | Clean (mailbox twin) |
-| `bus_queue_model.c` | `lotus_bus_queue_*` `g_bus_has_pinned`-gated conditional lock on enqueue and drain | 2 executions, clean |
-| `bus_grow_model.c` | Producer `realloc`/free in `bus_queue_enqueue_inner` against concurrent `lotus_bus_queue_drain` | 6 executions, clean |
+| `lockfree_hashmap_model.c` | Two writers and a single grower resizing `lotus_hashmap_*_lockfree` without freeing `old_slots` under an active reader or writer | 42 executions, clean |
+| `hashmap_iter_model.c` | Multi-step `lotus_hashmap_iter_next` racing a concurrent table grow | 13 executions under `--sc`; open RA gap (below) |
+| `mailbox_model.c` | Vyukov MPSC mailbox ring and lockless `parked` wakeup handshake losing a message or a wake | 10 executions, clean |
+| `coop_pool_model.c` | Cooperative pool consumer over the same Vyukov MPSC ring | Clean (mailbox twin) |
+| `bus_queue_model.c` | Conditional lock gated by `g_bus_has_pinned` on enqueue and drain | 2 executions, clean |
+| `bus_grow_model.c` | Producer `realloc`/free in `bus_queue_enqueue_inner` while `lotus_bus_queue_drain` reads popped cells | 6 executions, clean |
 | `arena_subregion_model.c` | Per-parent `subregion_lock` guarding the child-slot freelist (`create_subregion` / `destroy`) | 6 executions, clean |
-| `reclaim_claim_model.c` | Shared per-instance `lotus_reclaim_try_claim` strong CAS vs. started-run self-reclaim and hold wait | 2 complete, 1 blocked, clean |
-| `cascade_model.c` | Failure cascade: `params_open`/`settle`, held failures, run tickets and holds, posted owner-thread delivery, reclaim brackets | Phases 1 to 3 clean; phase 4 unverified (below) |
-| `spsc_ring_model.c` | `lotus_spsc_emit` / `lotus_spsc_read` observation ring seqlock fence pair and overrun discard boundary | Clean |
-| `manifest_seqlock_model.c` | `obs_manifest_add` (`entry_count` and `manifest_gen` release stores) vs. consumer acquire rescan | Clean |
-| `modemask_model.c` | Per-topic observation mode-mask relaxed writes by consumer vs. relaxed reads by emitter | Clean |
+| `reclaim_claim_model.c` | Two threads racing `lotus_reclaim_try_claim` to own a child's teardown, plus waiting on a started worker run | 2 complete, 1 blocked, clean |
+| `cascade_model.c` | Failure cascade: `params_open`/`settle`, held failures, run holds, owner-thread `on_failure` delivery, and teardown reclaim order | Phases 1 to 3 clean; phase 4 unverified (below) |
+| `spsc_ring_model.c` | Observation SPSC ring (`lotus_spsc_emit` / `lotus_spsc_read`) seqlock fence pair and overrun discard boundary | Clean |
+| `manifest_seqlock_model.c` | `obs_manifest_add` (`entry_count` release store and `manifest_gen` release increment) vs. consumer acquire rescan | Clean |
+| `modemask_model.c` | Per-topic observation mode-mask relaxed writes by consumer vs. plain byte reads by the emitter (modeled as relaxed) | Clean |
 
-The per-thread chunk pool is `__thread` (thread-local, with lazy environment-driven prefill behind `pthread_once`), so it has no cross-thread race surface; the arena lock surface is the parent's child-slot freelist in `arena_subregion_model.c`.
+A clean row is a claim about the revision the model was transcribed from, not about HEAD. The per-thread chunk pool is `__thread` (thread-local, with lazy environment-driven prefill behind `pthread_once`), so it has no cross-thread race surface; the arena lock surface is the parent's child-slot freelist in `arena_subregion_model.c`.
 
 ## Negative controls
 
-A passing model only proves what its harness and assertions can reject, so key protocol models pair positive runs with negative controls that break one synchronization step and must fail under GenMC.
+A passing model only proves what its harness and assertions can reject, so key protocol models pair positive runs with negative controls that break one step the protocol needs, or assert something it deliberately does not promise.
 
-Five models carry compile-time `#ifdef` control flags (`hashmap_iter_model.c`, `coop_pool_model.c`, `bus_grow_model.c`, `reclaim_claim_model.c`, and `cascade_model.c`), two expose source-level `#define` toggles (`arena_subregion_model.c` and `spsc_ring_model.c`), and `lockfree_hashmap_model.c` was verified by deleting the grower's `while (writers_in_flight > 0)` drain-wait and observing a use-after-free on `old_slots`.
+For `lockfree_hashmap_model.c`, deleting the grower's `while (writers_in_flight > 0)` drain-wait immediately triggers a use-after-free on `old_slots`. Five other models carry compile-time `-DMODEL_BUG_*` `#ifdef` flags (`hashmap_iter_model.c`, `coop_pool_model.c`, `bus_grow_model.c`, `reclaim_claim_model.c`, and `cascade_model.c`), and two expose source-level `#define` toggles (`arena_subregion_model.c` and `spsc_ring_model.c`).
 
 In `reclaim_claim_model.c`, three `-DMODEL_BUG_*` flags test the shared reclaim claim and the owner's wait for a started worker run:
 
@@ -79,13 +81,15 @@ static void wait_for_run(void) {
 }
 ```
 
-Replacing the CAS with a thread-local claim (`MODEL_BUG_THREAD_LOCAL_CLAIM`), a split acquire-load / release-store check-then-claim (`MODEL_BUG_CHECK_THEN_CLAIM`), or omitting the wait on a started run's hold (`MODEL_BUG_SKIP_RUN_WAIT`) all fail under GenMC.
+Replacing the CAS with a thread-local claim (`MODEL_BUG_THREAD_LOCAL_CLAIM`), a split acquire-load / release-store check-then-claim (`MODEL_BUG_CHECK_THEN_CLAIM`), or omitting the wait on a started run's hold (`MODEL_BUG_SKIP_RUN_WAIT`) all fail. Production has since gained a third state: a reclaim marked *owed* by the cascade can still be claimed by a second CAS (`OWED -> CLAIMED` in `lotus_arena.c`); the model predates that state.
 
-In `cascade_model.c`, eight `-DMODEL_BUG_*` flags exercise safety assertions (2) through (8), with two controls targeting assertion (2)'s retention rules (`MODEL_BUG_RECLAIM_NOW` and `MODEL_BUG_DELIVERED_BEFORE_HANDLER`), and controls such as `MODEL_BUG_DELIVER_IN_PLACE` verifying that `on_failure` never executes on the failing child's thread instead of the owner's. In `hashmap_iter_model.c`, a separate control (`-DMODEL_ASSERT_ITERATION_IS_A_SNAPSHOT`) demonstrates the opposite contract: asserting that no entry is yielded twice fails under GenMC, exhibiting the interleaving where a concurrent grow relocates an entry ahead of the cursor.
+`cascade_model.c` names eight `-DMODEL_BUG_*` controls targeting safety assertions (2) through (8) (with two targeting assertion (2)'s retention rules: `MODEL_BUG_RECLAIM_NOW` and `MODEL_BUG_DELIVERED_BEFORE_HANDLER`). For example, `MODEL_BUG_DELIVER_IN_PLACE` calls a failure handler on the worker where the child failed instead of on its owner's thread, and assertion (6) catches it. (As noted under boundaries below, only the first five controls were confirmed failing in GenMC before the delivery-domain phases were added.)
 
-## Splitting multi-phase models with `GENMC-RUN:`
+One control in `hashmap_iter_model.c` is meant to fail for the opposite reason. `-DMODEL_ASSERT_ITERATION_IS_A_SNAPSHOT` asserts that no entry is yielded twice, and GenMC finds the grow that moves an entry ahead of the cursor. That failure documents a deliberate non-guarantee: iteration is not a snapshot.
 
-Multi-phase models like `cascade_model.c` test independent scenarios that share no state. Running all phases sequentially inside one GenMC invocation multiplies their interleavings until exploration times out.
+## Splitting `cascade_model.c` with `GENMC-RUN:`
+
+`cascade_model.c` checks four scenarios that share no state. Running all four sequentially inside one GenMC invocation multiplies their interleavings until exploration times out.
 
 `run_genmc.sh` parses `GENMC-RUN:` directives from a model's header comment and invokes GenMC once per line:
 
@@ -97,11 +101,13 @@ Multi-phase models like `cascade_model.c` test independent scenarios that share 
  */
 ```
 
-Splitting `cascade_model.c` produces three exhaustive runs: phase 1 explores 1,033 executions, phase 2 explores 12, and phase 3 runs both delivery orders (116 and 51 executions individually, 5,916 combined in `-DMODEL_PHASE=3`). Phase 4 (three-thread sibling replacement inside a failure handler) does not finish within five minutes even on its own, so it is left out of `GENMC-RUN:` and documented as unverified under GenMC while still compiled with `-Wall -Wextra -Werror` and executed natively by `lifecycle_flow cascade_model`. Any phase omitted from `GENMC-RUN:` must be named in the file header with the reason.
+Splitting `cascade_model.c` produces three exhaustive runs: phase 1 explored 1,033 executions, phase 2 explored 12, and phase 3 (which runs both delivery orders in one invocation) recorded 116 and 51 executions for the two orders (2026-10-05).
+
+Phase 4 (three-thread sibling replacement inside a failure handler) does not finish: alone, on a 16-core host, it runs past five minutes, so it stays out of `GENMC-RUN:` and its header says so. It still compiles with `-Wall -Wextra -Werror` and runs natively once via `lifecycle_flow cascade_model` (one interleaving, not a proof). Any phase omitted from `GENMC-RUN:` must be named in the file header with the reason.
 
 ## The open release-acquire question
 
-GenMC's default memory model is release-acquire (RA), matching the runtime's `__ATOMIC_ACQUIRE` and `__ATOMIC_RELEASE` operations. `run_genmc.sh` honors `GENMC-FLAGS:` directives in a model's header comment, and any model pinning `--sc` (sequential consistency) must explain why and record what the RA run produced.
+GenMC's default memory model is release-acquire (RA), matching the runtime's `__ATOMIC_ACQUIRE` and `__ATOMIC_RELEASE` operations. `run_genmc.sh` honors `GENMC-FLAGS:` directives in a model's header comment, and any model pinning `--sc` (sequential consistency) must explain why and record what the RA run produced. As `verification/README.md` puts it: silently weakening the checker is how a model stops meaning anything.
 
 `hashmap_iter_model.c` carries `GENMC-FLAGS: --sc` in its header comment because it exposes a reproducible formal gap between SC and RA:
 
@@ -116,18 +122,20 @@ Iteration executes a sequence of `lf_enter` and `lf_exit` steps, so a grow can o
 2. It proceeds and acquire-loads `m->slots`, again reading from the initial store.
 3. It indexes the old slots array after the grower has already freed it.
 
-RA permits a load to read a coherence-older write when no happens-before chain orders a newer store ahead of it. Real x86 and ARM cache coherence does not serve indefinitely stale lines, so this has not appeared as a live use-after-free, but the formal justification under pure C11 RA remains open. Pinning `--sc` in the model header keeps that assumption explicit in CI while runtime review determines whether `lf_enter` needs a `seq_cst` fence or whether single-grower discipline excludes the trace.
+RA permits a load to read a coherence-older write when no happens-before chain orders a newer store ahead of it. This is not a claim that the runtime has a live use-after-free: it has never been observed in practice on real x86 or ARM hardware. Still, "the hardware is stronger than the model we wrote against" is a reason to look, not a reason to close. Pinning `--sc` in the model header keeps that assumption visible in CI until `lf_enter` either gains a `seq_cst` fence or single-grower discipline is shown to exclude the trace.
 
 ## Boundaries and transcription drift
 
-GenMC checks the transcribed models for data races, use-after-free, and assertion failures. Four gaps stay outside those checks.
+GenMC checks the transcribed models for data races, use-after-free, and assertion failures, and four real gaps sit outside those checks.
 
-**Hand-written transcriptions.** Each `*_model.c` strips non-atomic machinery to mirror only the synchronization core of `lotus_arena.c` or `lotus_obs.c`. Nothing mechanically checks that a model stays in step when the production C changes. The skeleton drift audit in `verification/README.md` records concrete unmodeled additions, including newer atomics in `lotus_hashmap_iter_batch` and `lotus_hashmap_iter_batch_ptrs`, `lotus_mpsc_ring_peek_nonempty` and `size_approx`, `lotus_coop_pool_enable_async_io` losing its atomic, and the bounded-capacity conditional-unlock branch in `bus_queue_enqueue_inner`.
+Each `*_model.c` is a hand-written transcription that strips non-atomic machinery to mirror only the synchronization core of `lotus_arena.c` or `lotus_obs.c`. Nothing mechanically checks that a model stays in step when the production C changes. The skeleton drift audit in `verification/README.md` (2026-08-02) records concrete unmodeled additions: newer atomics in `lotus_hashmap_iter_batch` and `lotus_hashmap_iter_batch_ptrs`, `lotus_mpsc_ring_peek_nonempty` and `size_approx`, `lotus_coop_pool_enable_async_io` losing its atomic, and the bounded-capacity conditional-unlock branch in `bus_queue_enqueue_inner` (plus the newer `OWED` reclaim state in `lotus_arena.c` noted above).
 
-**Condition-variable liveness.** GenMC does not model `pthread_cond_wait` or `pthread_cond_signal` (they are commented out of its runtime `pthread.h`). The mailbox and coop-pool models check the lockless `parked`/wake Dekker fence handshake via `assert(g_signaled == 1)` when the consumer commits to parking, while `cascade_model.c` and `reclaim_claim_model.c` replace `pthread_cond_wait` and `pthread_cond_timedwait` with the mutex-guarded epoch spin shown above. Missed-wakeup liveness, teardown deadlock freedom, and join progress rest on the deadline oracle and lifecycle test matrix (`lifecycle_matrix.rs`), or would need an abstract liveness spec such as TLA+.
+GenMC does not model `pthread_cond_wait` or `pthread_cond_signal` (they are commented out of its runtime `pthread.h`). The mailbox and coop-pool models check the lockless `parked`/wake Dekker fence handshake via `assert(g_signaled == 1)` when the consumer commits to parking, while `cascade_model.c` and `reclaim_claim_model.c` replace `pthread_cond_wait` and `pthread_cond_timedwait` with the mutex-guarded epoch spin shown above. Missed-wakeup liveness, teardown deadlock freedom, and join progress rest on the deadline oracle and lifecycle test matrix (`lifecycle_matrix.rs`), or would need an abstract liveness spec such as TLA+.
 
-**Compiler-proven fast paths.** `lotus_bus_queue_enqueue_st` is an unsynchronized enqueue emitted when codegen proves `program_has_offthread` is false (no off-thread locus and no `bindings { }` adapter recv-thread). Its safety depends on that compile-time predicate agreeing with runtime `g_bus_has_pinned`, including the second runtime writer in `lotus_coop_pool_start_all`, which is pinned by example tests rather than by GenMC.
+Compiler-proven fast paths also sit outside the models. `lotus_bus_queue_enqueue_st` is an unsynchronized enqueue emitted when codegen proves `program_has_offthread` is false (no domain placed off the main thread and no binding row on the entry locus). Its safety depends on that compile-time predicate agreeing with every runtime writer of `g_bus_has_pinned`. `bus_devirt_no_pinned.rs` pins the predicate with two example programs; nothing asserts that the runtime's other writers, such as `lotus_coop_pool_start_all`, stay inside it.
 
-**Unmodeled cascade corners.** `cascade_model.c` omits handler-boundary storage retirement queues and descendant-storage graphs (exercised by ASan and runtime lifecycle fixtures), leaves phase 4 outside GenMC, and has not re-run its eight negative controls under GenMC since adding phase splitting.
+Finally, `cascade_model.c` omits handler-boundary storage retirement queues and descendant-storage graphs (exercised by ASan and runtime lifecycle fixtures) and leaves phase 4 outside GenMC. Five of its eight negative controls were confirmed failing in GenMC on 2026-10-03 before the delivery-domain phases existed, and none has been re-run since; of the three added with those phases, two (`DELIVER_IN_PLACE`, `SIBLING_RECLAIM_WAITS`) are only shown to abort in a single native run, and `NO_CELL_HOLD` is only compiled.
 
-Together with [Claims as Theorems](/articles/claims-as-theorems-in-hale/), these models cover the two ends of the stack: Lean re-checks the compiler's whole-program graph claims, and GenMC explores C11 interleavings in the runtime's synchronization primitives. LLVM lowering, codegen-to-runtime invariants like `program_has_offthread`, and keeping each transcription aligned with `lotus_arena.c` and `lotus_obs.c` remain outside both checkers.
+Together with [Claims as Theorems](/articles/claims-as-theorems-in-hale/), these models bracket the stack: Lean re-checks the compiler's whole-program graph claims, and GenMC explores C11 interleavings in the runtime's synchronization primitives. LLVM lowering, codegen-to-runtime invariants like `program_has_offthread`, and keeping each transcription aligned with `lotus_arena.c` and `lotus_obs.c` remain outside both checkers.
+
+> **A passing model is a claim about the code it was transcribed from, checked against every interleaving C11 allows, and no wider than its negative controls prove.**

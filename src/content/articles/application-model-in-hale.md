@@ -5,21 +5,20 @@ authorship: ai
 date: 2026-12-13
 version: v0.43.0
 summary: >-
-  How the Hale compiler derives each semantic fact once on a compilation
-  snapshot, assembles ApplicationModel for claims, topology artifacts, build
-  identity, and Lean proof export, records analysis blind spots explicitly as
-  Holes and Capabilities, and diffs topology artifacts semantically.
+  Every fact the Hale compiler acts on is derived once and read by name. One
+  model feeds claims, topology artifacts, and Lean export, records what it
+  cannot see as data, and diffs across builds by meaning rather than by text.
 ---
 
-Compilers commonly rediscover the same program facts in three different passes: typechecking builds one call graph, a linter walks the AST to build another, and codegen computes its own view of message routing. Whenever two passes interpret an edge slightly differently, a check passes on a graph that the binary does not actually run.
+Build a bus graph in eight places, keep three accounts of ownership, and let codegen grow its own call-graph walk, and every copy becomes a chance to disagree: if the claim checker reads an edge one way and codegen another, a law is certified over a graph the binary never runs.
 
-Hale enforces one rule across its frontend: **derive every semantic fact once per compilation snapshot.** Each fact family (`effects`, `bus_graph`, `ownership`, `placement`, `dispatch`, `surface`, and others) has one authoritative producer on `Snapshot`. For whole-program reasoning, the compiler assembles those canonical inputs into a relational graph called **`ApplicationModel`**, which feeds [`claims { }`](/articles/claims-in-hale/) judgment, topology artifacts (`--dump-topology`, `--check-topology`), runtime observation build identity, [Lean proof export](/articles/claims-as-theorems-in-hale/), and `hale model dump`.
+Hale enforces one rule across the compiler: **derive every semantic fact once per compilation snapshot.** Each fact family (`effects`, `bus_graph`, `ownership`, `placement`, `dispatch`, `surface`, and others) has one authoritative producer on `Snapshot`. For whole-program reasoning, the compiler assembles those canonical inputs into a relational graph called **`ApplicationModel`**. That single model feeds [`claims { }`](/articles/claims-in-hale/) judgment, topology artifacts (`--dump-topology`, `--check-topology`), runtime observation build identity, [Lean proof export](/articles/claims-as-theorems-in-hale/), and `hale model dump`.
 
 ## One authoritative producer per fact
 
-The compiler keeps eight representations strictly separate: source (`.hl`), plan (resolved AST and types), `ApplicationModel`, lowered laws (`ClaimIrTable`), measured `EvidenceTable`, the serialized topology artifact, `DispatchPlan`, and runtime execution evidence. Lowering (`DispatchPlan`) and `ApplicationModel` do not read each other; both consume the same canonical `Snapshot` families, and `ApplicationModel` stores a projection of `DispatchPlan` beside its own tables.
+Source, the resolved plan, `ApplicationModel`, lowered laws (`ClaimIrTable`), measured evidence (`EvidenceTable`), the serialized topology artifact, `DispatchPlan`, and runtime evidence each answer a different question, and none is allowed to answer another's. Lowering never reads `ApplicationModel`. The snapshot derives one `DispatchPlan`: lowering lowers that plan, and `ApplicationModel` keeps a projection of the same plan beside its own tables.
 
-Every semantic family is registered in `spec/registry.md` with its single producer, its consumers, and its missing-data policy. For every family that lowering reads, the registry classifies each read as either `required` (a missing row is a codegen error) or `total` (absence itself has a defined meaning), never falling back to a default or a second AST walk.
+Every semantic family is registered in `spec/registry.md` with its producer, its consumers, and its missing-data policy. For every family that lowering reads, the registry classifies each read as either `required` (a missing row is a codegen error) or `total` (absence itself has a defined meaning), never falling back to a default or a second AST walk.
 
 A compiler test suite (`registry_guard`) enforces that contract in CI: adding an unregistered derivation function (`compute_*`, `derive_*`, `infer_*`, `summarize_*`, `classify_*`), calling a guarded seam from an unlisted file or changing its call count, or introducing an unlisted bare `{:?}` formatting call fails CI.
 
@@ -54,7 +53,7 @@ main locus Shop {
 fn main() { Shop { }; }
 ```
 
-Running `hale model dump shop.hl` prints the exact derived model:
+Running `hale model dump shop.hl` prints an internal view of the derived model:
 
 ```text
 # hale ApplicationModel (internal dump — not a stable format)
@@ -96,6 +95,8 @@ dispatch_plan (1 subjects, 0 same-domain queued):
 ok: 1 file(s) typechecked
 ```
 
+Four lines in that dump show how the model stays concrete. The `calls` and `publishes` entries carry `site 0` (site grain, not deduplicated pairs). `holes (0)` sits beside an all-true `capabilities` line (complete analysis with no blind spots). `subscribes` keeps one clause (`where EqReplica`) while `affined_to` splits into one row per pinned replica (`Shop.w[0]` on CPU 0, `Shop.w[1]` on CPU 1). And `dispatch_plan` carries the snapshot's dispatch conclusion (`dynamic (Unanalyzable)` because the routing key `id % 2` varies at runtime) straight into the model without recomputing it.
+
 ## Typed sorts, site-grained relations, and scenarios
 
 `ApplicationModel` organizes program entities into eighteen typed tables rather than one untyped node list:
@@ -107,29 +108,18 @@ ok: 1 file(s) typechecked
 | Arrangement and authority | `locus_instances`, `thread_domains`, `principals` |
 | Laws and surfaces | `groups`, `effect_classes`, `surfaces`, `surface_rows` |
 
-Separate relation tables link those sorts (`calls`, `publishes`, `subscribes`, `owns`, `supervises`, `placed_in`, `affined_to`, and others). Two table separations are load-bearing for queries:
+Separate relation tables link those sorts (`calls`, `publishes`, `subscribes`, `owns`, `supervises`, `placed_in`, `affined_to`, and others). Two of these splits decide what a query can get wrong:
 
 - `subjects` are distinct from `topics`. A wire subject pattern is the delivery identity; a literal `"shop.orders" <- v` send has `declared_topic: None` even when its text matches a declared topic, because after lowering the runtime dispatches on subject strings. Delivery queries therefore join on `SubjectId` rather than topic declarations.
-- `loci` are distinct from `locus_instances`. A `loci` row is a declaration; a `locus_instances` row records each statically exact instance path in `main`'s arrangement (`Shop.w[0]`, `Shop.w[1]`), its resolved concrete declaration (through aliases and interface slots), and its optional 0-based `replica` index. Ownership (`owns`), domain placement (`placed_in`), and per-domain CPU affinity (`affined_to` on `thread_domains`) live in their own relation tables. Across builds, instances join by canonical path, never by numeric table index.
+- `loci` are distinct from `locus_instances`. A `loci` row is a declaration; a `locus_instances` row records each statically exact instance path in `main`'s arrangement (`Shop.w[0]`, `Shop.w[1]`), its resolved concrete declaration (through aliases and interface slots), and its optional 0-based `replica` index. Ownership (`owns`), domain placement (`placed_in`), and per-domain CPU affinity (`affined_to` on `thread_domains`) live in their own relation tables, and across builds instances join by canonical path rather than by numeric table index.
 
-For quantitative properties such as `@budget(fanout = 8)` or `bound llm <= 1 on paths from planners`, the model records call and publish relations at **site grain**: one row per syntactic call or publish site rather than one deduplicated `(caller, callee)` pair. Calling a publishing helper twice records two rows and counts two publishes. Likewise, `subscribes` keeps one row per declared subscription clause while `locus_instances` holds one row per replica (`0..K`), so fan-out and keyed-delivery evaluators join the two to count one runtime registration per replica instance.
+For quantitative properties such as `@budget(fanout = 8)` or `bound llm <= 1 on paths from planners`, the model records call and publish relations at **site grain**: one row per syntactic call or publish site rather than one deduplicated `(caller, callee)` pair. Calling a publishing helper twice records two `calls` rows that both reach the helper's one `publishes` row, so a fan-out bound counts two sends. Likewise, `subscribes` keeps one row per declared subscription clause while `locus_instances` holds one row per replica (`0..K`), so fan-out and keyed-delivery evaluators join the two to count one runtime registration per replica instance.
 
 When a publish branches over routing keys, or a call dispatches through an interface with multiple concrete conformers, the analyzer evaluates each coherent **scenario** (one routing key or one concrete conformer) end-to-end before taking the maximum. Summing per-site maxima across mutually exclusive branches would mix one key's immediate fan-out with another key's downstream fan-out; evaluating complete scenarios first keeps bounds tight without under-counting.
 
 ## Explicit `Hole`s and positive `Capabilities`
 
-A static graph that stores only discovered edges cannot tell "no edge exists" apart from "the analysis could not see past an indirect call." `ApplicationModel` stores every analysis blind spot as typed data:
-
-```rust
-Hole {
-    at:            EntityRef,
-    kind:          HoleKind,
-    hides:         RelationSet,
-    authored_site: Option<u32>,
-    reason:        String,
-    provenance:    ProvenanceId,
-}
-```
+A static graph that stores only discovered edges cannot tell "no edge exists" apart from "the analysis could not see past an indirect call." `ApplicationModel` stores every analysis blind spot as a typed `Hole` carrying its location (`at`), `kind`, withdrawn relation families (`hides`), source site, reason, and provenance.
 
 Ten `HoleKind` variants cover unresolved boundaries across four areas:
 
@@ -140,11 +130,11 @@ Ten `HoleKind` variants cover unresolved boundaries across four areas:
 
 Each hole carries a validated `hides` mask naming which relation families it withdraws (for example, an indirect call must hide `CALLS`, `EFFECTS`, and `COSTS` together). Holes are reachability-scoped and relation-scoped: an indirect call in dead code, or a dynamic endpoint on an unrelated topic, does not taint an unrelated claim. Where a hole *is* reachable and relevant to a claim's required relations, it always defeats a proof of absence.
 
-Individual judgments choose deliberately how holes interact with concrete counterexamples. Application reachability checks (`forbid reaches`) use `HolePolicy::Halt`, stopping at the first reachable hole so the author repairs the unresolvable edge directly. The multi-binary [fleet checker](/articles/fleets-in-hale/) (and `forbid builds`) uses `HolePolicy::PathWins`, continuing along known edges so a concrete violation outranks a refusal whenever one exists, and letting the hole decide only if no path is found.
+What happens when a walk finds both a hole and a real violation depends on who is asking. Application reachability checks (`forbid reaches`) use `HolePolicy::Halt`, stopping at the first reachable hole so the author repairs the unresolvable edge directly. The multi-binary [fleet checker](/articles/fleets-in-hale/) (and `forbid builds`) uses `HolePolicy::PathWins`, continuing along known edges so a concrete violation outranks a refusal whenever one exists, and letting the hole decide only if no path is found.
 
-Alongside holes, the model carries a positive `Capabilities` record of eleven independent booleans vouching exactness per family: call and bus graphs (`exact_calls`, `exact_publishes`, `exact_subscribes`, `exact_key_filters`, `exact_routes`), structure (`exact_ownership`, `exact_placement`, `exact_cardinality`), and analysis bounds (`exact_effects`, `exact_delivery_guarantees`, `exact_costs`). Absence of holes alone is never treated as proof of completeness: an unvouched family reads `degraded`, and `ApplicationModel::validate()` rejects any model whose `Capabilities` claim exactness over a relation family hidden by a hole.
+Alongside holes, the model carries `Capabilities`: eleven independent booleans vouching exactness per relation family (`exact_calls`, `exact_publishes`, `exact_subscribes`, `exact_key_filters`, `exact_routes`, `exact_delivery_guarantees`, `exact_ownership`, `exact_placement`, `exact_cardinality`, `exact_effects`, and `exact_costs`; `hale model dump` prints eight of them). Absence of holes alone is never treated as proof of completeness: an unvouched family reads `degraded`. `ApplicationModel::validate()` rejects any model whose `Capabilities` claim exactness over a relation family hidden by a hole.
 
-That separation drives Hale's four verification verdicts:
+Holes and capabilities are why a claim has four outcomes instead of two:
 
 | Verdict | Build outcome | Meaning |
 |---|---|---|
@@ -159,10 +149,12 @@ Reviewing architectural changes from raw text diffs mixes comment edits, renames
 
 ```sh
 hale check shop.hl --dump-topology=before.topology
-# rename Worker -> Handler and add `note: String` to Order
+# rename Worker -> Handler; add note: String to Order and to the literal in submit
 hale check shop.hl --dump-topology=after.topology
 hale model diff before.topology after.topology --text
 ```
+
+Excerpt (header and legend trimmed):
 
 ```text
 classification: model-shape  (shape_hash 5e1b93420ab7ab27 -> d07c1dbec5502f0f)
@@ -173,7 +165,7 @@ contracts:
   ! topic Orders shape: -id:i;shard:i; +id:i;shard:i;note:s
 ```
 
-`hale model diff` emits versioned JSON (`schema: 1.0`) by default and takes `--text` for the terminal review view shown above. Both inputs must pass full admission checks (canonical field order, `artifact_digest`, `semantics`, recomputed `shape_hash`, and schema version) before diffing runs.
+`hale model diff` emits versioned JSON (`schema: 1.0`) by default and takes `--text` for the terminal review view shown above. Both inputs must pass full admission checks (canonical top-level order, `artifact_digest`, `semantics`, recomputed `shape_hash`, and exact `TOPOLOGY_SCHEMA`) before diffing runs.
 
 The diff document covers five sections:
 
@@ -183,10 +175,12 @@ The diff document covers five sections:
 - `law`: added, removed, or changed claims, per-family `adequacy` deltas, and overall document `verdict` changes.
 - `classification`: `identical`, `source-only`, `contract`, or `model-shape`.
 
-Matching is strictly deterministic. A removed and an added declaration pair as `renamed` only when each is the other's unique signature match. If candidates tie, no rename is emitted: the removed declaration is reported as `ambiguous` with its candidate list and the unmatched additions remain `added`. An accepted locus or group rename propagates through method owners, group members, parameters, and claim forms so one rename does not echo as false contract deltas. A `split` requires an exact partition of one removed locus's local methods across two or more added loci (`joined` is its mirror).
+Matching is deterministic. A removed and an added declaration pair as `renamed` only when each is the other's unique signature match. If more than one candidate matches on either side, no rename is emitted: the removed declaration is reported as `ambiguous` with its candidate list and the unmatched additions remain `added`. An accepted locus or group rename propagates through method owners, group members, param types, supervised children, and claim forms so one rename does not echo as false contract deltas. A `split` requires an exact partition of one removed locus's local methods across two or more added loci (`joined` is its mirror).
 
 ## What stays inside the compiler process
 
 `ApplicationModel` exists only in memory inside the compiler and has one constructor over a typechecked bundle (`derive_application_model_over`). Anything outside the compiler process (`hale fleet check`, `hale topology graph`, `hale model diff`) reads the serialized topology artifact, not the full model.
 
-The topology artifact is a one-way projection: internal tables such as `costs`, `locus_instances`, and the provenance interner have no reversible wire format. `hale topology graph` and `hale model diff` read the admitted artifact JSON directly, while `hale fleet check` builds a deliberately weaker string-level `ComponentModel` from it. `hale model dump` is an internal inspection view whose text format is explicitly unstable; scripts and CI gates rely on `--dump-topology` and `hale model diff` instead.
+The topology artifact is a one-way projection: internal tables such as `costs`, `locus_instances`, and the provenance interner have no wire form at all. `hale topology graph` and `hale model diff` read the admitted artifact JSON directly, while `hale fleet check` builds a weaker string-level `ComponentModel` from it. `hale model dump` is an internal inspection view whose text format is unstable; scripts and CI gates rely on `--dump-topology` and `hale model diff` instead.
+
+One producer per fact, one model built from those producers, and one lossy artifact projected out for external tools. Unknown is not absent.
