@@ -1,12 +1,8 @@
 ---
-// Sidebar for article pages: every article, with the ones that form a
-// series kept in reading order under their shared title.
-//
-// The list is deliberately complete rather than "related posts": with
-// a handful of long pieces, seeing all of them is the navigation. It
-// grows badly past ~20, at which point this should collapse to the
-// current series plus a link to the index.
+// Sidebar for article pages: every article, grouped by series and
+// section in reading order, with the current piece marked.
 import { getCollection } from 'astro:content';
+import { groupArticles } from '../lib/articles';
 
 interface Props {
   /** Slug of the article being read, so it can be marked current. */
@@ -14,72 +10,45 @@ interface Props {
 }
 const { current } = Astro.props;
 
-const all = await getCollection('articles');
-
-// Series first, in reading order; then everything else, newest first.
-// A series is ordered by `part`, never by date: the schema allows a
-// later piece to sit earlier in the sequence.
-const seriesNames = [
-  ...new Set(
-    all
-      .filter((p) => p.data.series)
-      .sort((a, b) => a.data.date.valueOf() - b.data.date.valueOf())
-      .map((p) => p.data.series as string),
-  ),
-];
-
-const groups = seriesNames.map((name) => ({
-  name,
-  posts: all
-    .filter((p) => p.data.series === name)
-    .sort((a, b) => (a.data.part ?? 0) - (b.data.part ?? 0)),
-}));
-
-const loose = all
-  .filter((p) => !p.data.series)
-  .sort((a, b) => b.data.date.valueOf() - a.data.date.valueOf());
+const groups = groupArticles(await getCollection('articles'));
 ---
 
 <nav class="anav" aria-label="Articles">
   {groups.map((g) => (
     <div class="group">
       <h2 class="gname">{g.name}</h2>
-      <ol class="items">
-        {g.posts.map((p) => (
-          <li>
-            <a
-              href={`/articles/${p.id}`}
-              class={p.id === current ? 'on': undefined}
-              aria-current={p.id === current ? 'page': undefined}
-            >
-              <span class="num">{p.data.part}</span>
-              <span class="txt">{p.data.title}</span>
-            </a>
-          </li>
-        ))}
-      </ol>
+      {g.isSeries ? (
+        <ol class="items">
+          {g.posts.map((p) => (
+            <li>
+              <a
+                href={`/articles/${p.id}`}
+                class={p.id === current ? 'on' : undefined}
+                aria-current={p.id === current ? 'page' : undefined}
+              >
+                <span class="num">{p.data.part}</span>
+                <span class="txt">{p.data.title}</span>
+              </a>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <ul class="items">
+          {g.posts.map((p) => (
+            <li>
+              <a
+                href={`/articles/${p.id}`}
+                class={p.id === current ? 'on' : undefined}
+                aria-current={p.id === current ? 'page' : undefined}
+              >
+                <span class="txt">{p.data.title}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   ))}
 
-  {loose.length > 0 && (
-    <div class="group">
-      <h2 class="gname">More</h2>
-      <ul class="items">
-        {loose.map((p) => (
-          <li>
-            <a
-              href={`/articles/${p.id}`}
-              class={p.id === current ? 'on': undefined}
-              aria-current={p.id === current ? 'page': undefined}
-            >
-              <span class="txt">{p.data.title}</span>
-            </a>
-          </li>
-        ))}
-      </ul>
-    </div>
-  )}
-
   <p class="sec-link"><a href="/articles">All articles →</a></p>
 </nav>
-

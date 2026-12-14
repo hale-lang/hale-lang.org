@@ -2,7 +2,8 @@
 title: "what the hale!?"
 kind: post
 authorship: human
-date: 2026-09-02
+section: Essays
+order: 1
 summary: >-
   Why build a new language in 2026. A locus owns state and talks over declared
   topics, and that one restriction turns out to carry most of what code review

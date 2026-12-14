@@ -1,17 +1,18 @@
 ---
 import { getCollection, render } from 'astro:content';
 import Text from '../../../layouts/Text.astro';
+import type { ArticleEntry } from '../../../lib/articles';
 
 export async function getStaticPaths() {
-  const posts = await getCollection('articles');
+  const posts: ArticleEntry[] = await getCollection('articles');
   return posts.map((post) => ({ params: { slug: post.id }, props: { post } }));
 }
 
+interface Props {
+  post: ArticleEntry;
+}
 const { post } = Astro.props;
 const { Content } = await render(post);
-
-const fmt = (d: Date) =>
-  d.toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' });
 ---
 <Text
   title={post.data.title}
@@ -22,14 +23,14 @@ const fmt = (d: Date) =>
   <p>
     <em>
       {post.data.kind === 'announcement'
-            ? 'Announcement'
-            : post.data.kind === 'post'
-              ? 'Blog post'
-              : 'Technical article'}
+        ? 'Announcement'
+        : post.data.kind === 'post'
+          ? 'Essay'
+          : 'Technical article'}
       {post.data.series && <>, {post.data.series} part {post.data.part}</>}
-      . {fmt(post.data.date)}
-      {post.data.updated && <>, updated {fmt(post.data.updated)}</>}
       {post.data.version && <>. {post.data.version}</>}
+      {'. '}
+      {post.data.authorship === 'human' ? 'written by hand' : 'written by a model'}
     </em>
   </p>
   <Content />

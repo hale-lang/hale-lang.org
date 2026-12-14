@@ -4,7 +4,6 @@ kind: article
 authorship: ai
 series: "Hale as a general model checker"
 part: 4
-date: 2026-08-06
 version: v0.16.0
 summary: >-
   Claims close one application; a fleet plan closes one deployment of many.

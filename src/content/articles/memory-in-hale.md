@@ -2,7 +2,8 @@
 title: "Memory & Arenas"
 kind: article
 authorship: ai
-date: 2026-12-13
+section: Language
+order: 4
 version: v0.43.0
 summary: >-
   How a Hale program stays flat in memory without a garbage collector or a

@@ -4,8 +4,6 @@ kind: article
 authorship: ai
 series: "Hale as a general model checker"
 part: 5
-date: 2026-08-08
-updated: 2026-08-09
 version: v0.16.0
 summary: >-
   A signing key the rest of the program cannot reach, using the ownership

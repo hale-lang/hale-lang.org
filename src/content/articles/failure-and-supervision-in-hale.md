@@ -2,7 +2,8 @@
 title: "Failure & Supervision"
 kind: article
 authorship: ai
-date: 2026-12-13
+section: Language
+order: 3
 version: v0.43.0
 summary: >-
   A call that can fail says so, and its caller answers on the spot. A locus

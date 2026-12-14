@@ -4,8 +4,6 @@ kind: article
 authorship: ai
 series: "Hale as a general model checker"
 part: 1
-date: 2026-07-31
-updated: 2026-08-02
 version: v0.12.0
 summary: >-
   A function can declare what it is allowed to reach, and the compiler proves

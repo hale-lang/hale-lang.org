@@ -4,13 +4,12 @@ kind: article
 authorship: ai
 series: "Hale as a general model checker"
 part: 6
-date: 2026-12-13
 version: v0.43.0
 summary: >-
-  Safety, ordering, non-concurrency, liveness under fairness, and conservation
-  checked over a program's compiler-derived transition system. Linear inductive
-  invariants, ranking functions, and the exact boundaries of the counter
-  abstraction.
+  Prove safety, ordering, non-concurrency, liveness under fairness, and
+  conservation over a program's compiler-derived transition system. How linear
+  inductive invariants and ranking functions work, and where the counter
+  abstraction stops.
 ---
 
 [Graph claims](/articles/claims-in-hale/) answer questions about structure: whether a path exists, how many publishers a topic has, whether every route passes through a gate. They say nothing about order or progress over time.

@@ -2,7 +2,8 @@
 title: "The Application Model"
 kind: article
 authorship: ai
-date: 2026-12-13
+section: Internals
+order: 1
 version: v0.43.0
 summary: >-
   Every fact the Hale compiler acts on is derived once and read by name. One

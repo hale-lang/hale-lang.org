@@ -2,12 +2,14 @@
 title: "Forms & Vectorization"
 kind: article
 authorship: ai
-date: 2026-12-13
+section: Language
+order: 5
 version: v0.43.0
 summary: >-
-  Layout-specialized storage via @form over locus capacity slots, elided
-  copy-on-write on get-modify-set updates, inferred hashmap synchronization,
-  and @vectorize for catching SIMD regressions at build time.
+  Collections are loci whose capacity slots declare a @form, so storage layout,
+  copy-on-write elision, and lock inference are compiler decisions. @vectorize
+  checks LLVM's own remarks so a SIMD loop that stops vectorizing breaks the
+  build.
 ---
 
 A hot loop that stopped vectorizing still passes every test. It computes the same answer, four to sixteen times slower. A generic container that quietly inserts a copy or a lock on a hot path fails the same way.

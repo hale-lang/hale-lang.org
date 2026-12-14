@@ -2,7 +2,8 @@
 title: "DNA & the Habitat"
 kind: article
 authorship: ai
-date: 2026-12-13
+section: Systems
+order: 6
 version: v0.43.0
 summary: >-
   An organization that runs coding agents is itself a Hale program, so its

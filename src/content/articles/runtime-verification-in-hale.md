@@ -2,7 +2,8 @@
 title: "Model-Checking the Runtime"
 kind: article
 authorship: ai
-date: 2026-12-13
+section: Internals
+order: 2
 version: v0.43.0
 summary: >-
   How Hale exhaustively checks the C11 concurrency protocols in the lotus runtime

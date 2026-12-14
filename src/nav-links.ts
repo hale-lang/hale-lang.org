@@ -8,6 +8,7 @@ export interface NavLink { href: string; label: string; }
 export const navLinks: NavLink[] = [
   { href: '/features',   label: 'Language' },
   { href: '/docs',       label: 'Docs' },
+  { href: '/articles',   label: 'Articles' },
   { href: '/examples',   label: 'Examples' },
   { href: '/packages',   label: 'Packages' },
   { href: '/playground', label: 'Playground' },

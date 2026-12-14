@@ -2,13 +2,14 @@
 title: "Units"
 kind: article
 authorship: ai
-date: 2026-12-13
+section: Language
+order: 1
 version: v0.43.0
 summary: >-
-  Compile-time units, exact ratio arithmetic, affine points with shifted
-  origins, distinct identities, and bounded integer ranges over Int, U64, and
-  fixed-width integer bases (I32 through U8). Widening is automatic and exact;
-  every narrowing conversion names its policy or fallback.
+  Units, exact ratio arithmetic, shifted affine points, distinct identities,
+  and bounded integer ranges checked by the compiler over Int, U64, and
+  fixed-width bases. Widening is automatic and exact; every narrowing
+  conversion names its policy or fallback.
 ---
 
 Most systems code passes bare integers across functions, structs, and wire boundaries: milliseconds beside microseconds, cents beside basis points, order IDs beside array lengths. Wrapper structs catch unit mismatches at the cost of manual conversion boilerplate, and they rarely protect against silent truncation when dividing or applying a percentage.

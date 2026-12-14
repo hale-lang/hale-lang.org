@@ -2,7 +2,8 @@
 title: "Post-Quantum Cryptography"
 kind: article
 authorship: ai
-date: 2026-12-13
+section: Systems
+order: 3
 version: v0.43.0
 summary: >-
   Post-quantum keys a program can use but never hold: ML-KEM, ML-DSA, and

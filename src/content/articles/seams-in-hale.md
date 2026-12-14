@@ -2,7 +2,8 @@
 title: "Seams"
 kind: article
 authorship: ai
-date: 2026-12-13
+section: Language
+order: 2
 version: v0.43.0
 summary: >-
   A decoder, a handler, and an encoder that never mention each other, joined by

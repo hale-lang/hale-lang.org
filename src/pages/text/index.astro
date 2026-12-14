@@ -1,11 +1,11 @@
 ---
-import { getCollection } from 'astro:content';
+import { getCollection, type CollectionEntry } from 'astro:content';
 import Text from '../../layouts/Text.astro';
+import { groupArticles } from '../../lib/articles';
 
-const docs = (await getCollection('docs')).sort((a, b) => a.id.localeCompare(b.id));
-const articles = (await getCollection('articles')).sort(
-  (a, b) => b.data.date.valueOf() - a.data.date.valueOf(),
-);
+type DocEntry = CollectionEntry<'docs'>;
+const docs: DocEntry[] = (await getCollection('docs')).sort((a: DocEntry, b: DocEntry) => a.id.localeCompare(b.id));
+const articleGroups = groupArticles(await getCollection('articles'));
 
 // Collection ids carry the on-disk `docs/` prefix that the URLs drop. The
 // section root's id is the bare prefix, so it strips to nothing and has to
@@ -29,9 +29,6 @@ for (const d of docs) {
   if (!groups.has(key)) groups.set(key, []);
   groups.get(key)!.push(d);
 }
-
-const fmt = (d: Date) =>
-  d.toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' });
 ---
 <Text
   title="Text"
@@ -69,14 +66,28 @@ const fmt = (d: Date) =>
   ))}
 
   <h2>Articles</h2>
-  <ul>
-    {articles.map((a) => (
-      <li>
-        <a href={`/text/articles/${a.id}/`}>{a.data.title}</a>
-        {' — '}{fmt(a.data.date)}. {a.data.summary}
-      </li>
-    ))}
-  </ul>
+  {articleGroups.map((g) => (
+    <>
+      <h3>{g.name}</h3>
+      {g.isSeries ? (
+        <ol>
+          {g.posts.map((a) => (
+            <li>
+              <a href={`/text/articles/${a.id}/`}>{a.data.title}</a> — {a.data.summary}
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <ul>
+          {g.posts.map((a) => (
+            <li>
+              <a href={`/text/articles/${a.id}/`}>{a.data.title}</a> — {a.data.summary}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  ))}
 
   <h2>Elsewhere</h2>
   <ul>

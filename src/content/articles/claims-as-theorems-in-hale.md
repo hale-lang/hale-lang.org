@@ -4,13 +4,12 @@ kind: article
 authorship: ai
 series: "Hale as a general model checker"
 part: 7
-date: 2026-12-13
 version: v0.43.0
 summary: >-
-  Exporting certified Hale claims as a self-contained Lean 4 package with
-  compiler-emitted certificates re-checked by the Lean kernel. De Bruijn trust
-  boundaries, model slices, reference derivation, and the operational
-  reachability theorem.
+  Export certified Hale claims as a standalone Lean 4 package and let the Lean
+  kernel re-check the compiler's certificates with no shared code. How model
+  slicing, reference derivation, and the operational reachability theorem shrink
+  the trusted base.
 ---
 
 The single-program checks in this series ([effects](/articles/effects-in-hale/), [claims](/articles/claims-in-hale/), [constitutions](/articles/constitutions-in-hale/), [secrets](/articles/secrets-in-hale/), and [temporal claims](/articles/temporal-claims-in-hale/)) all rest on one evaluator: the Hale compiler builds a model of the program and judges every law against it. If a bug in that evaluator certifies a claim that does not hold, the build stays green.

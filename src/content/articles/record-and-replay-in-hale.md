@@ -2,7 +2,8 @@
 title: "Record & Replay"
 kind: article
 authorship: ai
-date: 2026-08-13
+section: Systems
+order: 4
 version: v0.16.0
 summary: >-
   Record one concurrent execution, then re-run the same program with the same
