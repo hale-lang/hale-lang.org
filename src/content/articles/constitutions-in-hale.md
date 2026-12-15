@@ -4,7 +4,6 @@ kind: article
 authorship: ai
 series: "Hale as a general model checker"
 part: 3
-date: 2026-08-05
 version: v0.15.0
 summary: >-
   Claims stay closed-world, but their source no longer has to be copied into

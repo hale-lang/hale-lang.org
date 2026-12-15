@@ -3,21 +3,25 @@ import { getCollection, render } from 'astro:content';
 import Base from '../../layouts/Base.astro';
 import ArticleNav from '../../components/ArticleNav.astro';
 import Field from '../../components/Field.astro';
+import type { ArticleEntry } from '../../lib/articles';
 
 export async function getStaticPaths() {
-  const posts = await getCollection('articles');
+  const posts: ArticleEntry[] = await getCollection('articles');
   return posts.map((post) => ({
     params: { slug: post.id },
     props: { post },
   }));
 }
 
+interface Props {
+  post: ArticleEntry;
+}
 const { post } = Astro.props;
 const { Content } = await render(post);
 
 // Next chapter, for readers who came in from a search result rather
 // than the sidebar, since the end of a piece is where "what now?" happens.
-const all = await getCollection('articles');
+const all: ArticleEntry[] = await getCollection('articles');
 const siblings = post.data.series
   ? all
       .filter((p) => p.data.series === post.data.series)
@@ -27,17 +31,6 @@ const here = siblings.findIndex((p) => p.id === post.id);
 const prev = here > 0 ? siblings[here - 1] : undefined;
 const next =
   here >= 0 && here < siblings.length - 1 ? siblings[here + 1] : undefined;
-
-const fmt = (d: Date) =>
-  d.toLocaleDateString('en-GB', {
-    // Frontmatter dates coerce to UTC midnight, so formatting in the
-    // build machine's local zone renders every article a day early
-    // anywhere west of UTC.
-    timeZone: 'UTC',
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-  });
 ---
 
 <Base title={post.data.title} description={post.data.summary}>
@@ -56,10 +49,6 @@ const fmt = (d: Date) =>
               ? 'Essay'
               : 'Technical article'}
         </span>
-        <time datetime={post.data.date.toISOString()}>{fmt(post.data.date)}</time>
-        {post.data.updated && (
-          <time datetime={post.data.updated.toISOString()}>updated {fmt(post.data.updated)}</time>
-        )}
         {post.data.version && <span>{post.data.version}</span>}
         <span>{post.data.authorship === 'human' ? 'written by hand' : 'written by a model'}</span>
       </div>

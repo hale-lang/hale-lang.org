@@ -2,52 +2,62 @@
 import { getCollection } from 'astro:content';
 import Base from '../../layouts/Base.astro';
 import Field from '../../components/Field.astro';
+import { groupArticles } from '../../lib/articles';
 
-const all = await getCollection('articles');
-
-/*
-  One view, per the go.dev/blog model: a dense, flat, newest-first list a
-  reader scans in one screen. Each entry says who wrote it, from the
-  `authorship` field the collection requires, so a reader never has to
-  guess whether a piece was written by a person or a model.
-*/
-const index = [...all].sort((a, b) => b.data.date.valueOf() - a.data.date.valueOf());
-
-const fmt = (d: Date) =>
-  // Frontmatter dates coerce to UTC midnight; format in UTC or every
-  // article reads a day early west of Greenwich.
-  d.toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
-
-const series = (p: (typeof all)[number]) =>
-  p.data.series && p.data.part ? `${p.data.series} · ${p.data.part}` : null;
+const groups = groupArticles(await getCollection('articles'));
 ---
-<Base title="Articles" description="Changes to the language, written in context, with who wrote each one.">
+<Base title="Articles" description="Essays and technical write-ups on how Hale works, with who wrote each one.">
   <Field />
   <section class="wrap page">
     <div class="page-head">
-      <h1>Articles and announcements</h1>
+      <h1>Articles</h1>
       <p class="lede">
-        Changes to the language, written in context. Each entry says who
-        wrote it: the frontmatter records whether an article was written by
-        a person or by a model, and the list shows it.
+        Essays and technical write-ups on how Hale works. Each entry says who
+        wrote it: the frontmatter records whether a piece was written by a
+        person or by a model, and the list shows it.
       </p>
     </div>
-    <ol class="index" reversed>
-      {index.map((p) => (
-        <li>
-          <span class="date">{fmt(p.data.date)}</span>
-          <span class="entry">
-            <span class="head">
-              <a href={`/articles/${p.id}`}>{p.data.title}</a>
-              {series(p) && <span class="tag">{series(p)}</span>}
-              {p.data.authorship === 'human'
-                ? <span class="tag">written by hand</span>
-                : <span class="tag ai">written by a model</span>}
-            </span>
-            <span class="summary">{p.data.summary}</span>
-          </span>
-        </li>
-      ))}
-    </ol>
+
+    {groups.map((g) => (
+      <section class="index-group">
+        <h2>{g.name}</h2>
+        {g.isSeries ? (
+          <ol class="index series">
+            {g.posts.map((p) => (
+              <li>
+                <span class="num">{p.data.part}</span>
+                <span class="entry">
+                  <span class="head">
+                    <a href={`/articles/${p.id}`}>{p.data.title}</a>
+                    {p.data.version && <span class="tag">{p.data.version}</span>}
+                    {p.data.authorship === 'human'
+                      ? <span class="tag">written by hand</span>
+                      : <span class="tag ai">written by a model</span>}
+                  </span>
+                  <span class="summary">{p.data.summary}</span>
+                </span>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <ul class="index">
+            {g.posts.map((p) => (
+              <li>
+                <span class="entry">
+                  <span class="head">
+                    <a href={`/articles/${p.id}`}>{p.data.title}</a>
+                    {p.data.version && <span class="tag">{p.data.version}</span>}
+                    {p.data.authorship === 'human'
+                      ? <span class="tag">written by hand</span>
+                      : <span class="tag ai">written by a model</span>}
+                  </span>
+                  <span class="summary">{p.data.summary}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    ))}
   </section>
 </Base>

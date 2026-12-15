@@ -3,10 +3,12 @@ import { glob } from 'astro/loaders';
 import { docsLoader } from '@astrojs/starlight/loaders';
 import { docsSchema } from '@astrojs/starlight/schema';
 
-// Articles & announcements — release notes worth reading as prose, and
-// technical write-ups of a single feature. Deliberately NOT a blog:
-// no tags, no authors page, no archive by month. Two kinds of post,
-// distinguished by `kind`, both dated and both permanent.
+export const ARTICLE_SECTIONS = ['Essays', 'Language', 'Systems', 'Internals'] as const;
+
+// Articles & announcements — essays and technical write-ups of a single
+// feature. Deliberately NOT a dated blog: no publish dates, no tags, no
+// authors page, no archive by month. Organized by explicit series and
+// sections so navigation follows reading order rather than chronology.
 const articles = defineCollection({
   loader: glob({ pattern: '**/*.md', base: './src/content/articles' }),
   schema: z.object({
@@ -23,19 +25,17 @@ const articles = defineCollection({
     // field is that a reader should never have to guess. `ai` means
     // heavily machine-written, whatever the review process after.
     authorship: z.enum(['ai', 'human']),
-    date: z.coerce.date(),
     summary: z.string(),
     // Optional: the release this piece accompanies.
     version: z.string().optional(),
-    // Optional: set when a published piece gains a section. The
-    // original date stays — these are permanent, not rolling.
-    updated: z.coerce.date().optional(),
     // Optional: pieces that are chapters of one argument rather than
-    // standalone. `series` is the shared title; `part` is READING
-    // order, which is not always publication order — a later piece
-    // can belong earlier in the sequence.
+    // standalone. `series` is the shared title; `part` is reading order.
     series: z.string().optional(),
     part: z.number().int().positive().optional(),
+    // Optional: grouping for standalone pieces that are not part of a
+    // numbered series. `order` fixes reading order within the section.
+    section: z.enum(ARTICLE_SECTIONS).optional(),
+    order: z.number().int().positive().optional(),
   })
     // Half a series is a navigation bug: the sidebar would show a
     // heading with an unordered member, or an ordered member under no
@@ -43,6 +43,16 @@ const articles = defineCollection({
     .refine(
       (d) => (d.series === undefined) === (d.part === undefined),
       { message: '`series` and `part` must be set together' },
+    )
+    // Every piece belongs to either a numbered series or a section,
+    // never both and never neither, so nothing falls out of navigation.
+    .refine(
+      (d) => (d.series !== undefined) !== (d.section !== undefined),
+      { message: 'set either `series` (+ `part`) or `section`, not both or neither' },
+    )
+    .refine(
+      (d) => d.order === undefined || d.section !== undefined,
+      { message: '`order` applies only to articles with a `section`' },
     ),
 });
 

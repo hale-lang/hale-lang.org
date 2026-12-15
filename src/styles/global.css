@@ -728,9 +728,13 @@ h2 .ev { vertical-align: 0.35em; margin-left: 0.5em; }
 .cards span { color: var(--ink-2); font-size: 0.92rem; }
 
 /* the articles index */
+.index-group { margin-top: var(--s10); }
+.index-group:first-of-type { margin-top: 0; }
+.index-group h2 { font-size: 1.25rem; margin: 0 0 var(--s3); }
 .index { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--hair); }
-.index li { display: grid; grid-template-columns: 8rem minmax(0, 1fr); gap: var(--s6); padding: var(--s4) 0; border-bottom: 1px solid var(--hair); }
-.index .date { font-family: var(--mono); font-size: 0.76rem; color: var(--ink-2); padding-top: 0.3em; font-variant-numeric: tabular-nums; }
+.index li { padding: var(--s4) 0; border-bottom: 1px solid var(--hair); }
+.index.series li { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: var(--s3); align-items: baseline; }
+.index .num { font-family: var(--mono); font-size: 0.78rem; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .index .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.6rem; }
 .index .head a { font-family: var(--display); font-size: 1.12rem; font-weight: 600; text-decoration: none; color: var(--ink); }
 .index .head a:hover { color: var(--accent-bright); }
@@ -826,7 +830,7 @@ a.term[data-gloss]:hover::after, a.term[data-gloss]:focus-visible::after { displ
   .grid4 > *:last-child, .states > div:last-child, .cards a:last-child { border-bottom: 0; }
   .foot-grid { grid-template-columns: minmax(0, 1fr); }
   .bind dl div { grid-template-columns: minmax(0, 1fr); gap: 0.1rem; }
-  .nots li, .facts li, .index li { grid-template-columns: minmax(0, 1fr); gap: var(--s1); }
+  .nots li, .facts li { grid-template-columns: minmax(0, 1fr); gap: var(--s1); }
   .rail { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .rail > div:nth-child(2n) { border-right: 0; }
   .tbl td:first-child { white-space: normal; }
@@ -868,8 +872,8 @@ a.term[data-gloss]:hover::after, a.term[data-gloss]:focus-visible::after { displ
 .pager .lbl { display: block; font-family: var(--mono); font-size: 0.7rem; color: var(--ink-2); }
 .pager .next { text-align: right; grid-column: 2; }
 .anav { font-size: 0.92rem; }
-.anav .gname { font-family: var(--display); font-size: 0.96rem; font-style: normal; font-weight: 600; letter-spacing: -0.01em; color: var(--ink); margin: var(--s6) 0 var(--s2); }
-.anav .gname:first-child { margin-top: 0; }
+.anav .group + .group { margin-top: var(--s5); }
+.anav .gname { font-family: var(--display); font-size: 0.96rem; font-style: normal; font-weight: 600; letter-spacing: -0.01em; color: var(--ink); margin: 0 0 var(--s2); }
 .anav ol, .anav ul { list-style: none; margin: 0; padding: 0; }
 .anav a { display: flex; gap: 0.5rem; padding: 0.25rem 0; color: var(--ink-2); text-decoration: none; }
 .anav a:hover, .anav a.on { color: var(--accent-bright); }
