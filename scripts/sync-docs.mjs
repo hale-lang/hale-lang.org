@@ -228,28 +228,38 @@ async function main() {
 
   // ---- the performance grid → src/generated/performance.json ----
   //
-  // The README states where Hale is faster and where it is slower than Go,
-  // with the version, date and machine. The site shows the same table, read
-  // from the README, so the two cannot disagree.
+  // CI has a shallow checkout. Use the archived excerpt only when the
+  // README links to this exact benchmark section and has no inline grid.
+  const archive = 'https://github.com/hale-lang/hale/blob/a9e65e8e8571ecfd19c706a3e6afdfb482fb2a8f/README.md#where-the-language-stands';
+  const marker = '**Performance, scoped honestly:**';
   const readme = await readFile(join(HALE, 'README.md'), 'utf8');
-  const perfAt = readme.indexOf('**Performance, scoped honestly:**');
-  if (perfAt < 0) { console.error('no performance section in hale/README.md'); process.exit(1); }
-  const perfText = readme.slice(perfAt);
-  const intro = perfText.slice(0, perfText.indexOf('\n\n')).replace(/\s+/g, ' ');
-  const provenance = intro.match(/at\s+(v\d+\.\d+\.\d+)\s+\((\d{4}-\d{2}-\d{2}),\s*([^,]+?),\s*the same/);
-  const tableLines = perfText.slice(perfText.indexOf('\n|')).split('\n').slice(1).filter((l, i, a) => l.startsWith('|') && a.slice(0, i).every((x) => x.startsWith('|')));
-  const rows = tableLines.slice(2).map((l) => l.split('|').slice(1, -1).map((c) => c.trim()))
-    .map(([bench, hale, go, vs]) => ({
-      bench: bench.replace(/^`([^`]+)`\s*/, '$1 ').trim(),
-      hale, go,
-      verdict: vs.replace(/\*\*/g, '').replace(/\\\*$/, '').trim(),
-      footnote: /\\\*$/.test(vs),
-    }));
-  if (!provenance || !rows.length) { console.error('could not read the performance table in hale/README.md'); process.exit(1); }
+  const archived = !readme.includes(marker) && readme.includes(`](${archive})`);
+  const source = archived ? archive : 'https://github.com/hale-lang/hale#readme';
+  const text = archived
+    ? await readFile(new URL('../src/data/performance-v0.22.0.md', import.meta.url), 'utf8')
+    : readme;
+  const perfAt = text.indexOf(marker);
+  if (perfAt < 0) throw new Error(`No benchmark table or recognized performance source in ${source}`);
+  const [intro, tableText = ''] = text.slice(perfAt).split(/\r?\n\r?\n/, 2);
+  const provenance = intro.replace(/\s+/g, ' ').match(/at\s+(v\d+\.\d+\.\d+)\s+\((\d{4}-\d{2}-\d{2}),\s*([^,]+?),\s*the same/);
+  const [header, divider, ...cells] = tableText.trim().split(/\r?\n/)
+    .map((line) => line.split('|').slice(1, -1).map((cell) => cell.trim()));
+  if (!provenance || header.join('|') !== 'Bench|Hale|Go|vs Go' ||
+      divider?.length !== 4 || !divider.every((cell) => /^:?-+:?$/.test(cell)) ||
+      !cells.length || cells.some((row) => row.length !== 4 || row.includes('')) ||
+      (archived && (provenance[1] !== 'v0.22.0' || cells.length !== 8))) {
+    throw new Error(`could not read the performance table in ${source}`);
+  }
+  const rows = cells.map(([bench, hale, go, vs]) => ({
+    bench: bench.replace(/^`([^`]+)`\s*/, '$1 ').trim(),
+    hale, go,
+    verdict: vs.replace(/\*\*/g, '').replace(/\\\*$/, '').trim(),
+    footnote: /\\\*$/.test(vs),
+  }));
   const performance = {
     version: provenance[1], date: provenance[2], machine: provenance[3].trim(),
     rows,
-    source: 'https://github.com/hale-lang/hale#readme',
+    source,
     grid: 'https://github.com/hale-lang/bench',
   };
   await writeFile('src/generated/performance.json', JSON.stringify(performance, null, 2) + '\n');
