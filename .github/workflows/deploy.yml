@@ -39,7 +39,9 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: node scripts/sync-docs.mjs _hale
+      - run: node scripts/sync-docs.mjs _hale --published
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: bash scripts/build-agent-assets.sh _hale/spec _pond
 
       # The RELEASED compiler, deliberately, not a build of _hale@main: the

@@ -12,7 +12,8 @@
 // so the site nav tracks the Book's chapters without hand-editing.
 // Idempotent.
 //
-// Usage: node scripts/sync-docs.mjs [hale-repo-dir]
+// Usage: node scripts/sync-docs.mjs [hale-repo-dir] [--published]
+import { execFileSync } from 'node:child_process';
 import { readFile, writeFile, readdir, mkdir, rm, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, dirname, basename, posix } from 'node:path';
@@ -200,14 +201,22 @@ async function main() {
 
   // ---- the release facts → src/generated/release.json ----
   //
-  // The site used to state its own version and platform support in prose,
-  // which is how the install guide came to advertise two platforms while
-  // releases shipped three. Read both from the compiler checkout that is
-  // already here: the workspace version, and the pre-1.0 rule that
-  // release.yml applies when it tags (`startsWith(ref, 'v0.')`).
+  // Cargo and the changelog can lead the published binaries. In CI match
+  // install.sh's first numbered release, including pre-1.0 prereleases.
+  // Keep local docs sync offline unless explicitly requested.
   const cargo = await readFile(join(HALE, 'Cargo.toml'), 'utf8');
-  const version = cargo.match(/^\s*version\s*=\s*"([^"]+)"/m)?.[1];
+  let version = cargo.match(/^\s*version\s*=\s*"([^"]+)"/m)?.[1];
   if (!version) { console.error('could not read workspace version from hale/Cargo.toml'); process.exit(1); }
+  const published = process.argv.includes('--published');
+  if (published) {
+    const tags = execFileSync('gh', [
+      'api', 'repos/hale-lang/hale/releases?per_page=100',
+      '--jq', '.[] | select(.draft == false) | .tag_name',
+    ], { encoding: 'utf8' });
+    const tag = tags.split(/\r?\n/).find(t => /^v\d/.test(t));
+    if (!tag || !/^v\d+\.\d+\.\d+$/.test(tag)) throw new Error('Expected a published Hale vX.Y.Z release');
+    version = tag.slice(1);
+  }
   const release = {
     version,
     minor: version.split('.').slice(0, 2).join('.'),
@@ -221,8 +230,11 @@ async function main() {
   // and how often they ship, read from the compiler's CHANGELOG headings
   // ("## vX.Y.Z — title (YYYY-MM-DD)") so the record cannot go stale.
   const changelog = await readFile(join(HALE, 'CHANGELOG.md'), 'utf8');
-  const releases = [...changelog.matchAll(/^## v(\d+\.\d+\.\d+)\s+—\s+(.+?)\s+\((\d{4}-\d{2}-\d{2})\)\s*$/gm)]
+  const history = [...changelog.matchAll(/^## v(\d+\.\d+\.\d+)\s+—\s+(.+?)\s+\((\d{4}-\d{2}-\d{2})\)\s*$/gm)]
     .map((m) => ({ version: m[1], title: m[2], date: m[3] }));
+  const start = published ? history.findIndex(r => r.version === version) : 0;
+  if (start < 0) throw new Error(`Published Hale v${version} is missing from CHANGELOG.md`);
+  const releases = history.slice(start);
   if (!releases.length) { console.error('no release headings found in hale/CHANGELOG.md'); process.exit(1); }
   await writeFile('src/generated/releases.json', JSON.stringify(releases, null, 2) + '\n');
 
