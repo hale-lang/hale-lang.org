@@ -12,7 +12,8 @@
 // so the site nav tracks the Book's chapters without hand-editing.
 // Idempotent.
 //
-// Usage: node scripts/sync-docs.mjs [hale-repo-dir]
+// Usage: node scripts/sync-docs.mjs [hale-repo-dir] [--published]
+import { execFileSync } from 'node:child_process';
 import { readFile, writeFile, readdir, mkdir, rm, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, dirname, basename, posix } from 'node:path';
@@ -200,14 +201,22 @@ async function main() {
 
   // ---- the release facts → src/generated/release.json ----
   //
-  // The site used to state its own version and platform support in prose,
-  // which is how the install guide came to advertise two platforms while
-  // releases shipped three. Read both from the compiler checkout that is
-  // already here: the workspace version, and the pre-1.0 rule that
-  // release.yml applies when it tags (`startsWith(ref, 'v0.')`).
+  // Cargo and the changelog can lead the published binaries. In CI match
+  // install.sh's first numbered release, including pre-1.0 prereleases.
+  // Keep local docs sync offline unless explicitly requested.
   const cargo = await readFile(join(HALE, 'Cargo.toml'), 'utf8');
-  const version = cargo.match(/^\s*version\s*=\s*"([^"]+)"/m)?.[1];
+  let version = cargo.match(/^\s*version\s*=\s*"([^"]+)"/m)?.[1];
   if (!version) { console.error('could not read workspace version from hale/Cargo.toml'); process.exit(1); }
+  const published = process.argv.includes('--published');
+  if (published) {
+    const tags = execFileSync('gh', [
+      'api', 'repos/hale-lang/hale/releases?per_page=100',
+      '--jq', '.[] | select(.draft == false) | .tag_name',
+    ], { encoding: 'utf8' });
+    const tag = tags.split(/\r?\n/).find(t => /^v\d/.test(t));
+    if (!tag || !/^v\d+\.\d+\.\d+$/.test(tag)) throw new Error('Expected a published Hale vX.Y.Z release');
+    version = tag.slice(1);
+  }
   const release = {
     version,
     minor: version.split('.').slice(0, 2).join('.'),
@@ -221,35 +230,48 @@ async function main() {
   // and how often they ship, read from the compiler's CHANGELOG headings
   // ("## vX.Y.Z — title (YYYY-MM-DD)") so the record cannot go stale.
   const changelog = await readFile(join(HALE, 'CHANGELOG.md'), 'utf8');
-  const releases = [...changelog.matchAll(/^## v(\d+\.\d+\.\d+)\s+—\s+(.+?)\s+\((\d{4}-\d{2}-\d{2})\)\s*$/gm)]
+  const history = [...changelog.matchAll(/^## v(\d+\.\d+\.\d+)\s+—\s+(.+?)\s+\((\d{4}-\d{2}-\d{2})\)\s*$/gm)]
     .map((m) => ({ version: m[1], title: m[2], date: m[3] }));
+  const start = published ? history.findIndex(r => r.version === version) : 0;
+  if (start < 0) throw new Error(`Published Hale v${version} is missing from CHANGELOG.md`);
+  const releases = history.slice(start);
   if (!releases.length) { console.error('no release headings found in hale/CHANGELOG.md'); process.exit(1); }
   await writeFile('src/generated/releases.json', JSON.stringify(releases, null, 2) + '\n');
 
   // ---- the performance grid → src/generated/performance.json ----
   //
-  // The README states where Hale is faster and where it is slower than Go,
-  // with the version, date and machine. The site shows the same table, read
-  // from the README, so the two cannot disagree.
+  // CI has a shallow checkout. Use the archived excerpt only when the
+  // README links to this exact benchmark section and has no inline grid.
+  const archive = 'https://github.com/hale-lang/hale/blob/a9e65e8e8571ecfd19c706a3e6afdfb482fb2a8f/README.md#where-the-language-stands';
+  const marker = '**Performance, scoped honestly:**';
   const readme = await readFile(join(HALE, 'README.md'), 'utf8');
-  const perfAt = readme.indexOf('**Performance, scoped honestly:**');
-  if (perfAt < 0) { console.error('no performance section in hale/README.md'); process.exit(1); }
-  const perfText = readme.slice(perfAt);
-  const intro = perfText.slice(0, perfText.indexOf('\n\n')).replace(/\s+/g, ' ');
-  const provenance = intro.match(/at\s+(v\d+\.\d+\.\d+)\s+\((\d{4}-\d{2}-\d{2}),\s*([^,]+?),\s*the same/);
-  const tableLines = perfText.slice(perfText.indexOf('\n|')).split('\n').slice(1).filter((l, i, a) => l.startsWith('|') && a.slice(0, i).every((x) => x.startsWith('|')));
-  const rows = tableLines.slice(2).map((l) => l.split('|').slice(1, -1).map((c) => c.trim()))
-    .map(([bench, hale, go, vs]) => ({
-      bench: bench.replace(/^`([^`]+)`\s*/, '$1 ').trim(),
-      hale, go,
-      verdict: vs.replace(/\*\*/g, '').replace(/\\\*$/, '').trim(),
-      footnote: /\\\*$/.test(vs),
-    }));
-  if (!provenance || !rows.length) { console.error('could not read the performance table in hale/README.md'); process.exit(1); }
+  const archived = !readme.includes(marker) && readme.includes(`](${archive})`);
+  const source = archived ? archive : 'https://github.com/hale-lang/hale#readme';
+  const text = archived
+    ? await readFile(new URL('../src/data/performance-v0.22.0.md', import.meta.url), 'utf8')
+    : readme;
+  const perfAt = text.indexOf(marker);
+  if (perfAt < 0) throw new Error(`No benchmark table or recognized performance source in ${source}`);
+  const [intro, tableText = ''] = text.slice(perfAt).split(/\r?\n\r?\n/, 2);
+  const provenance = intro.replace(/\s+/g, ' ').match(/at\s+(v\d+\.\d+\.\d+)\s+\((\d{4}-\d{2}-\d{2}),\s*([^,]+?),\s*the same/);
+  const [header, divider, ...cells] = tableText.trim().split(/\r?\n/)
+    .map((line) => line.split('|').slice(1, -1).map((cell) => cell.trim()));
+  if (!provenance || header.join('|') !== 'Bench|Hale|Go|vs Go' ||
+      divider?.length !== 4 || !divider.every((cell) => /^:?-+:?$/.test(cell)) ||
+      !cells.length || cells.some((row) => row.length !== 4 || row.includes('')) ||
+      (archived && (provenance[1] !== 'v0.22.0' || cells.length !== 8))) {
+    throw new Error(`could not read the performance table in ${source}`);
+  }
+  const rows = cells.map(([bench, hale, go, vs]) => ({
+    bench: bench.replace(/^`([^`]+)`\s*/, '$1 ').trim(),
+    hale, go,
+    verdict: vs.replace(/\*\*/g, '').replace(/\\\*$/, '').trim(),
+    footnote: /\\\*$/.test(vs),
+  }));
   const performance = {
     version: provenance[1], date: provenance[2], machine: provenance[3].trim(),
     rows,
-    source: 'https://github.com/hale-lang/hale#readme',
+    source,
     grid: 'https://github.com/hale-lang/bench',
   };
   await writeFile('src/generated/performance.json', JSON.stringify(performance, null, 2) + '\n');
