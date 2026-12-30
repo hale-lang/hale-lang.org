@@ -4,7 +4,7 @@ HALE CONTEXT PACK (slim)
 
 The canonical authoring rules plus the two highest-signal spec docs (style guide + lexical structure). Fits comfortably in a context window.
 
-Generated 2026-07-31 from the Hale language specification. The authoritative source is
+Generated 2026-12-29 from the Hale language specification. The authoritative source is
 the compiler repository. When in doubt, run `hale check` — the compiler is the
 oracle.
 
@@ -64,22 +64,30 @@ invariants:
                     floating-q ⟹ modeling-error
   I5 form-content : form claims are perspective-invariant;
                     content reduction claims are perspective-conditioned
+  ; I6 is reserved for the unit graph (GH #1076)
+  I7 lower-reads  : lowering consumes rows, never derives them
+  I8 dialect      : every dialect's graph is closed at a named horizon;
+                    past it is a hole, never an assumption
+  ; I7 holds for the tables lowering reads today; spec/registry.md's
+  ; legacy rows name the residue (F.40 phase 2)
 
 hale ≜ operationalization(DESIGN, substrate=language)
-map:
-  locus               ↔ Σ
-  type                ↔ Σ-proto (no lifecycle/flow)
-  contract            ↔ Π@depth-edge
-  expose | consume    ↔ Π↑ | Π↓
-  capacity{pool,heap} ↔ K-tuple, slot-0 implicit Arena
-  on_failure          ↔ ↑
-  drain (cascade)     ↔ ∥ depth-first
-  projection class    ↔ K-conditioned Π-resolution (rich|chunked|recognition)
-  bus                 ↔ Δ-composed channel, ⋈ when bound to transport
-  closure-test        ↔ I3 local check at Σ
-  perspective T       ↔ Π serialized across processes
-  fallible(E)         ↔ value-channel Π↑ (orthogonal to ↑)
-  @form(...)          ↔ K-discipline lowering, application-layer Σ
+map:                                        ; ⊥ = where the construct's graph closes (I8)
+  locus               ↔ Σ                                  ; ⊥ the entry's root
+  type                ↔ Σ-proto (no lifecycle/flow)         ; ⊥ its declaration
+  contract            ↔ Π@depth-edge                        ; ⊥ the contract's edge
+  expose | consume    ↔ Π↑ | Π↓                             ; ⊥ the contract's edge
+  capacity{pool,heap} ↔ K-tuple, slot-0 implicit Arena      ; ⊥ the locus
+  on_failure          ↔ ↑                                   ; ⊥ the owner's root
+  drain (cascade)     ↔ ∥ depth-first                       ; ⊥ the locus's subtree
+  projection class    ↔ K-conditioned Π-resolution (rich|chunked|recognition) ; ⊥ the locus
+  bus                 ↔ Δ-composed channel, ⋈ when bound to transport ; ⊥ the seed (a library seed closes nothing)
+  closure-test        ↔ I3 local check at Σ                 ; ⊥ the locus
+  interface I         ↔ Π over a locus's methods (structural) ; ⊥ the holder
+  fallible(E)         ↔ value-channel Π↑ (orthogonal to ↑)  ; ⊥ the call
+  @form(...)          ↔ K-discipline lowering, application-layer Σ ; ⊥ the locus (the slot's operation set)
+  claims | constitution ↔ laws over the derived graph        ; ⊥ the adopting main
+  placement | bindings ↔ a partition of Σ-instances, a labelling of ⋈ ; ⊥ main
 
 hale.root: ⊥(language-graph) = DESIGN itself
 ```
@@ -87,7 +95,7 @@ hale.root: ⊥(language-graph) = DESIGN itself
 ## The locus axiom
 
 Everything named and structural is a **locus** (Σ). If it has
-lifecycle, contracts, bus participation, modes, closures,
+lifecycle, contracts, bus participation, closures,
 capacity slots, or projection class, it is a fully-grown
 locus. If it is pure data — record, returnable by value, no
 flow — it is a **type**, a locus still in proto-form. There is
@@ -109,7 +117,7 @@ summary.)
    name; `params` from argv defaults; `run()` delegates to a
    free helper; `main()` reads argv and statement-instantiates
    the locus.
-2. **Namespace lotus** — empty (or config-only) `params { }`,
+2. **Namespace locus** — empty (or config-only) `params { }`,
    methods only. The language's substitute for "module of
    functions" / "static class". Instantiate once, dispatch
    through it.
@@ -159,7 +167,21 @@ real services; full treatment in `docs/src/services/patterns.md`):
   that entity's traffic — never filter in the handler. The answer
   to "N dynamic keyed children with lifecycle"; the bus *is* the
   keyed routing table, so you never need a map of loci. Declare
-  `release(c)` so children reclaim.
+  `release(c)` so children reclaim. For a FIXED worker fleet
+  (parallelism, not per-entity state) use the replica variant
+  instead: `pinned(..., replicas = K)` + `subscribe T as h where
+  key == replica` — K shards, one subscribe line, K spelled once.
+- **One owner, many askers** — when loci need ANSWERS from one owner
+  of a resource (a connection, a file), serve its surface in process,
+  `api::serve(S, intra_process::Rpc { }, as: "db", bound: N, on_full:
+  wait)`, and give each asker `api::client(S, intra_process::Client {
+  exposure: "db", timeout: 2s })`. Calls run one at a time per receiver,
+  in order (no lock), inline when caller and owner share a thread; match
+  every outcome (`Refusal` = did not run, `Lost` = may have run). A list
+  of receivers (`receivers: { Conn: [self.a, self.b] }`) is a connection
+  pool. Callers on `async_io` pools park; `hale check` refuses calls that
+  could wait on each other. A topic tells; a surface asks. See
+  `docs/src/services/requests.md`.
 - **Demand-driven discovery** — a subscription triggers the
   `accept()`; topology grows from the data, zero hardcoded children.
 - **Hot-path counters/gauges** — locus methods returning locus
@@ -180,10 +202,16 @@ Filter these reflexes before they cost you time.
 
 - **No `import` / `use` syntax for stdlib.** Stdlib is called
   inline through `std::*` paths (`std::io::fs::read_file(p)`).
-  Cross-seed user libraries use `import "lib/x" as alias;`.
+  Cross-seed user libraries use `import "lib/x" as alias;`; an
+  import list (`import "lib/x" as x { Row, f as g };`) spells
+  those names bare in the seed and re-exports them to its
+  importers (`<its alias>::Row`, the same declaration). No globs.
 - **No visibility modifiers** (`pub`, `private`). Every
   top-level decl in a seed (one directory) is visible to every
   file in that seed. Decompose by concern, not visibility.
+- **No in-file `module NAME { }` blocks** (F.57). A module is a
+  directory, reached by `import`; within a seed, split code
+  across files at the top level. `module` is an ordinary name.
 - **No `async` / `await`.** Concurrency comes from loci + the
   bus + per-locus thread *placement* declared in `main`'s
   `placement { }` block (F.31): `placement { gateway:
@@ -194,6 +222,18 @@ Filter these reflexes before they cost you time.
 - **No `trait` / `impl` blocks.** There's `interface I { ... }`
   with structural satisfaction — any locus whose method set is
   a superset satisfies `I`. No `impl I for L`.
+- **A pluggable implementation is an interface-typed param.**
+  `params { router: Router = RouterV1 { }; }` with `interface
+  Router { fn route(code: Int) -> Int; }`; a construction
+  substitutes another (`Gateway { router: RouterV2 { } }`), and
+  the holder owns it. Where the implementation's own type
+  matters (its fields, a method the interface lacks), make the
+  holder generic: `locus Gateway<R> { params { router: R; } }`.
+  There are no perspectives (`perspective`, `serves`,
+  `reperspective` are refused, F.55) and no live swap of a
+  running implementation.
+- **No locus modes.** `mode bulk|harmonic|resolution` is refused
+  (F.61): write the `fn` it compiled as (`fn bulk(...)`).
 - **No parametric collection types** — no `Vec<T>` / `Map<K,V>`
   / `Option<T>` / `Result<T,E>`. Use `@form(vec)` /
   `@form(hashmap)` / `@form(ring_buffer)` on a locus. Errors
@@ -202,17 +242,60 @@ Filter these reflexes before they cost you time.
 - **No closures-as-values.** Function pointers exist (typed
   `fn(T) -> U`); inline closure-with-capture does not.
   Reconstruct context in the callee or route through the bus.
-- **No method syntax on builtins.** `len(s)`, `to_string(n)` —
-  not `s.len()`. User-defined locus / type methods use
-  `obj.method()` normally.
+- **Builtins are not methods.** `len(s)`, `to_string(n)` — not
+  `s.len()`. A locus's methods use `obj.method()` normally; a record
+  type has none.
+- **A `String` slices by byte offset**, clamped: `s[lo..hi]`,
+  `s[lo..]` (to the end), `s[..hi]` (from the start). Write
+  `line[(at + 1)..]`, not `line[(at + 1)..len(line)]`. There is no
+  `s[i]` and no `for c in s`: both are refused (a byte, or a
+  character?). Slice `s[i..(i + 1)]` or read `std::str::byte_at`,
+  and compare the byte with a byte literal, never a bare number:
+  `b'/'` is the `Int` 47 (`std::str::byte_at(v, i) == b'/'`, an arm
+  `b'a' | b'A' -> …`).
+- **Take a text apart with a `for` source**, never a `while
+  len(rest) > 0 { … rest = rest[(sp + 1)..]; }` loop, which copies
+  the rest every turn (quadratic): `for part in std::str::split(s,
+  ",") { … }` (empty parts kept), `for line in std::str::lines(s)`
+  (CRLF stripped, no final empty line), `for w in
+  std::str::words(s)` (ASCII-whitespace runs, no empties). One pass,
+  each part a `String`, `break`/`continue` work, pure. Each also
+  starts an element chain, the same one pass (spelled on the string
+  too: `for line in s.lines()`, `s.words().count()`):
+  `std::str::words(s).filter(len(it) > 2).count()`,
+  `std::str::lines(s).find(std::str::starts_with(it, "#")) or ""`.
+  They are not values: to keep the parts,
+  `std::str::split(s, sep).into(v)` or `std::str::split_into(s, sep,
+  v)` into a `@form(vec)`. For any other scan, `std::str::bytes_view`
+  once and walk it by index.
 - **No printf-style format strings.** `println(a, b, c)`
   concatenates its args. F-strings `f"hello {name}"` interpolate.
+- **String operations are `std::str` functions, callable on the
+  string**: `s.trim()` is `std::str::trim(s)`, and calls chain,
+  `raw.trim().lower()`; the same holds for `Bytes` and `std::bytes`
+  (`b.at(0)`). Only `std::str` / `std::bytes` fns that take the value
+  first are called this way, never your own fns. Split and strip with them,
+  not with offsets: `let (k, v) = std::str::cut(line, "=") or { … };`
+  splits once (`cut_last` at the last `sep`); `trim_prefix(s, "v")` /
+  `trim_suffix` drop an affix if present; `trim_start` / `trim_end`,
+  `last_index_of`, `eq_ignore_case` (ASCII) and `parse_bool` round it
+  out. `contains`, `starts_with` and `ends_with` are also bare.
+- **A `bounded[T; N]` list's operations are its methods**:
+  `msg.tags.push("x") or raise;`, `tags.at(i) or ""`, `tags.set(i, x) or
+  raise;`, `tags.count()`, `tags.clear()`, `tags.truncate(n)`. The free
+  spelling (`push(tags, x)`, `count(tags)`) is refused, naming the method.
+  Writing a local list needs `let mut`; a call's result is read, never
+  written (`names().count()`, not `names().push(x)`).
+- **Embedded program text, SQL or JSON is a block string**: `"""`
+  ending its line, the raw text, `"""` on a line of its own; the
+  closing line's indent is stripped and nothing is escaped
+  (`spec/tokens.md` § Block strings). A one-line regex or path is a
+  raw string, `r"\d+"` (`r#"…"#` when it holds a `"`).
 - **No `return` inside `birth` / `run` / `dissolve` bodies.**
   Factor short-circuit logic into helper free fns.
 - **`fallible(E)` is rejected on substrate-facing surfaces:**
-  lifecycle methods (`birth` / `run` / `dissolve`), mode bodies
-  (`bulk` / `harmonic` / `resolution`), closure-assertion
-  bodies, and bus-subscribed handlers. Those have no caller
+  lifecycle methods (`birth` / `run` / `dissolve`),
+  closure-assertion bodies, and bus-subscribed handlers. Those have no caller
   frame to address the error channel, so a `fallible(E)`
   declaration would describe a contract that can't be
   satisfied. User-declared `fn` members on a locus and free
@@ -230,6 +313,22 @@ Filter these reflexes before they cost you time.
   comments. Statements end with `;`. Newlines are not
   terminators.
 - `let x = 1;` is immutable; `let mut x = 1;` is reassignable.
+- Integers: `Int` is signed 64-bit and wraps on overflow. `U64` is
+  unsigned 64-bit (hashes, counters past 2^63, `uint64` IDs): an
+  integer literal is a `U64` where its place is one (`let n: U64 = 7;`,
+  `x + 1`), and its overflow or division by zero stops the process
+  (`U64::wrapping_*` wrap, `U64::checked_*` fail into an `or`). It never
+  mixes with `Int`: `U64::from_int(n)`, `U64::to_int(x) or ...`.
+  `I32`/`U32`/`I16`/`U16`/`I8`/`U8` are stored at their width (a
+  `bounded[U8; 1024]` is 1024 bytes) and checked the same way. They
+  widen implicitly where nothing is lost (`let n: Int = b;`, `U8` into
+  `U32`), never at an operator (`a + b` of a `U8` and a `U32` is
+  refused: `U32(a)`), and narrow with an `or`: `U8(n) or clamp`. A unit
+  type may count one (`quantity U64 in wei`, `distinct U64`, `U64 {
+  range: 1..65536; }`) and has its arithmetic (spec/units.md § The base).
+  Immutable covers the value too: a field or element write through a
+  `let` (`p.x = 9;`, `xs[0] = 7;`) needs `let mut p` / `let mut xs`;
+  without it the write is an error.
 - Bare struct/locus literals at statement position run
   birth-through-dissolve immediately. `let`-bound literals defer
   dissolve to the binding's scope exit.
@@ -248,7 +347,7 @@ Filter these reflexes before they cost you time.
 
 ## Naming
 
-- Locus, type, perspective, interface: `PascalCase`.
+- Locus, type, interface: `PascalCase`.
 - Method, field, param, free fn: `snake_case`.
 - Constant: `SCREAMING_SNAKE_CASE`.
 - Bus subject (literal form): dot-separated lowercase
@@ -262,6 +361,12 @@ surprises:
 
 - Bus subscriber declared after publisher fired → instantiate
   subscribers first.
+- Process boots, then idles — a handler "never fires", a socket
+  "never opened" → check params order. An inline-on-main child
+  whose `run()` never returns blocks every LATER param from being
+  born (its `birth()` never runs). Declare the keep-alive child
+  last, or place it `pinned` / on a non-`main` pool. `hale check`
+  warns on the provable shape.
 - Topic ref used as expression value → topics aren't values;
   they address bus channels only.
 - `self` outside a method body → you're in a free fn or top
@@ -283,13 +388,14 @@ a rule — `hale check` will tell you in under a second, and its
 diagnostics name the rule and usually the fix.
 
 ```sh
-hale check <file-or-dir>     # the oracle: accepts, or says exactly why
+hale check <file-or-dir>     # the oracle: accepts, or says exactly why (a dir = the whole seed)
 hale build <dir>             # compile to a binary
 hale run <file-or-dir>       # compile + exec
 hale test <dir>              # run *_test.hl files
 hale fmt <path>              # canonical form; zero config
 hale verify <dir>            # like check, but ANY finding fails (CI gate)
 hale doc --stdlib            # every stdlib fn, signature + effect classes
+hale doc --sigs <dir>        # a seed's or vendored package's signatures, no prose
 ```
 
 Iterate against `hale check` until it prints `ok: N file(s)
@@ -320,11 +426,13 @@ fighting the language instead of using it.
    surface).
 4. Write the smallest program that gets one thing working.
    `hale run <file-or-dir>` for fast feedback; `hale build`
-   for the native binary.
+   for the native binary, tuned to this machine's CPU
+   (`--target-cpu portable` for one you ship, such as an image).
 5. Iterate. Before you finish, run `hale fmt <file-or-dir>` —
    canonical form is tool-defined (zero config), so your diff
    touches only the lines you actually changed. Never
-   hand-align columns; fmt collapses them.
+   hand-align columns; fmt collapses them, and breaks a line
+   wider than 100 columns by its shape.
 
 ## Hot-path memory patterns
 
@@ -348,6 +456,17 @@ styleguide §5. `@effects(none: {…})` — with the `@no_block` /
 the diagnostic. And a handler on a `where async_io` locus is
 checked for blocking calls with no annotation at all: the
 placement is the contract.
+
+Reach for `@vectorize` on a numeric kernel fn whose loop must stay
+vectorized (a sum, a dot product, an element-wise map over a
+`bounded` or an array): the build fails at the loop, with LLVM's
+reason, when it stops vectorizing on the target you build for. Keep
+the kernel's loop free of calls with effects, allocations and early
+exits (the check refuses those), and remember a `Float` sum
+vectorizes on aarch64 but not x86-64. A checked sum of `U32`, `I16`,
+… over a `bounded` (`.map(it * 3).sum(U32(0))`) vectorizes: it is summed
+wide and its overflow reported when the loop ends. It is not checked in dev builds
+or `hale test` (O1).
 
 ## Binding an external C library
 
@@ -385,7 +504,13 @@ down," use the four-piece pattern. Spec reference:
   readable inside method bodies. True from the moment
   `violate` (or any drain trigger) fires until dissolve
   completes. Useful for "don't publish further after we
-  decided to wind down."
+  decided to wind down." You need not read it for a clean
+  stop: on SIGTERM / SIGINT the runtime ends every `run()`
+  loop that does not read it between iterations, wakes every
+  wait, runs the hooks and exits 0. Reading it in `run()`
+  takes the drain into your own hands (`while
+  !self.draining { … }`, then flush); `hale check` warns at a
+  loop of such a `run()` it cannot see stop on it.
 
 The canonical pattern for "catch error and shut this locus
 down" is a closure declaration + a member fn + one `violate`
@@ -401,14 +526,164 @@ Beyond the effect assertions above, all opt-in:
   lifecycle phase may do. `{}` forbids everything; a phase you don't
   mention is unconstrained. That one line is "no dynamic memory after
   initialization".
-- `@secret name: T` on a **parameter** — the value must not reach a
-  publish or a log/file sink.
+- `@sealed` on a **locus** — its `params` are readable and writable
+  only from inside its own methods. Others may still CALL it; they may
+  not touch its state. Loci are otherwise NOT field-encapsulated
+  (`self.child.key` typechecks), so this is the confinement primitive
+  secrets rest on. Opt-in. `hale check --sealable` reports which loci
+  could take it today and what it would cost.
+- `@secret name: T` on a **parameter** — a LINT. It flags a secret
+  reaching a publish or log in the same body; it follows no calls and
+  tracks no aliases, so it is not a containment proof.
+  `hale check --strict-secret` widens the walk and reports
+  `uncertified` where it cannot follow. For a guarantee, confine with
+  `@sealed` and claim over an effect class.
 - `@supervised` on a **locus** — every locus in its subtree must have a
   failure policy in scope.
 - `@unbounded` on a fn or hook — acknowledges an intentional
-  accumulation and silences the unbounded-allocation advisory.
+  accumulation and silences the unbounded-allocation advisory; the
+  growth is not yet understood. `@bounded_by(<name>)` silences the same
+  and names the input that bounds it (`@bounded_by(record)`,
+  `@bounded_by(open_requests)`); prefer it when you know. One or the
+  other, not both.
 - `@form(lru_cache)` joins `vec` / `hashmap` / `ring_buffer` as a
-  cap-bounded collection shape.
+  cap-bounded collection shape; `remove(k)` takes an entry out, and an
+  `fn on_evict(k, v)` on the locus runs for each entry it evicts.
+- `@form(heap)` is the priority queue: `capacity { heap jobs of Job
+  ordered_by min priority; }` (or `max`), with `push`, `pop`, `peek`,
+  `len`, `is_empty`, `clear`. A `@form(vec)` also has `clear()` and
+  `truncate(n)` for a scratch list reused per message.
+
+## Architecture as law (claims, constitutions, fleets)
+
+A `main locus` may carry a `claims { }` block: named sentences over
+the assembled program graph, checked by `hale check` as ERRORS, zero
+runtime cost. Groups are checked vocabulary (misspelling = error;
+empty group = error unless `may_be_empty`).
+
+```hale
+group workers = { delta::* };
+main locus App {
+    claims {
+        isolated:    forbid reaches(workers, gamma_wing);
+        consumed:    require subscribes(some workers, topic t::Tasks);
+        one_writer:  count publishers(topic t::Tasks) == 1;
+    }
+}
+```
+
+When a claim fails, the compiler returns a WITNESS — the exact path,
+in your spelling. Treat it as the next task: remove the edge, route
+through a gate, or change the law (a categorically different edit).
+Unknown means violation: an unresolvable call on a forbidden path
+refuses certification rather than counting as nothing.
+
+Two verbs quantify over the whole closed world rather than a path:
+
+```hale
+claims {
+    confined:   require sealed(all vaults);
+    attributed: require attributed(all syscall);
+}
+```
+
+`require sealed(all G)` — every locus in `G` is `@sealed`, so an
+unsealed member is a build error. `require attributed(all C)` — every
+fn that DIRECTLY performs built-in class `C` carries a user-declared
+class, so every boundary crossing names a purpose. That is orthogonal
+to `forbid reaches(app, effects(syscall)) avoiding gate`, which
+constrains WHERE the crossing happens and says nothing about what it
+is for. Neither implies the other.
+
+**Secrets** are the worked case, and they need no new analysis:
+confine the material to a `@sealed` locus that loads it in `birth`,
+classify the one privileged method, state the law.
+
+```hale
+@sealed locus Signer {
+    params { key: Bytes; }
+    @effects(is: { secret_use })
+    fn sign(m: Bytes) -> Signature { … }
+}
+
+claims {
+    no_plugin_secrets: forbid reaches(plugins, effects(secret_use));
+    one_op_per_request: bound secret_use <= 1 on paths from handlers;
+}
+```
+
+`secret_use` is a compiler built-in; every built-in effect name is
+reserved, so `effect secret_use;` is an error. `std::secret::Signer`
+and `Credential` ship this shape: they take the NAME of a source
+(`env_var:` / `key_file:`), never the bytes, so no line of your code
+holds the material. That is CONFINEMENT, not information flow — a
+value derived from the key is not tracked.
+
+Shared law goes in a `constitution NAME { … }` (top level), adopted
+per entrypoint with `adopt NAME;` inside `claims { }`. Composition
+is union only — a stricter rule is a second named claim; weakening
+is unexpressible. `[environments]` in `hale.toml` binds constitutions
+per deployment target; `hale check --matrix` proves every
+(entrypoint × environment) pair.
+
+Multi-binary law lives one tier up: `hale check <app>
+--dump-topology=<f.json>` emits a byte-reproducible artifact per
+application; a fleet seed's `fleet locus NAME { params placement
+bindings claims }` names deployed INSTANCES (other seeds' mains), their
+default hosts, the topics that wire them and the law across them;
+`hale fleet check <seed>` derives the routes, composes the artifacts
+and proves cross-binary claims. Only a fleet's binding creates a fleet
+edge — matching topic declarations alone connect nothing. `hale fleet
+sign/keygen` + `[fleet_trust]` pin the rows a deployment admits
+(strict when declared); `hale deploy render <seed> --placement <file>`
+renders one description per host; `hale fleet export` writes the rows
+as the old plan JSON, which nothing reads.
+
+## Enum names
+
+Never hand-write an enum's name or parse function. For every enum `E`
+the compiler writes `E::name(v) -> String`, `E::parse(s) -> E
+fallible(ParseError)` (`kind: "unknown_variant"`), `E::variants` (a
+value, `[E; N]` in declaration order, no parentheses) and `E::index(v)
+-> Int`:
+
+```hale
+type Lifecycle = enum { Active, Archived };
+let l = Lifecycle::parse(row_status) or Lifecycle::Active;
+```
+
+The name is the variant's one external name, the same one the JSON
+codecs use: its `json:` tag's key, else its enum's `@wire_case(snake |
+screaming_snake | kebab | lower)` spelling, else the declared name. So
+declare variants in the style guide's case and put `@wire_case(snake)` on
+the enum when the wire wants `in_progress`. With a catch-all
+(``Other(String) `json:",other"` ``) `parse` cannot fail. `parse` and
+`variants` need payload-free variants and are refused on an enum with
+payloads; `name` and `index` ignore payloads. `println` still renders
+`Lifecycle::Archived`.
+
+## How a value reads: `@display`
+
+Never write a `fn describe(x: T) -> String` that callers must remember
+to use, and never hand-format a record at every print site. Declare the
+text on the type, and every `println`, `to_string`, `String + x` and
+f-string uses it:
+
+```hale
+@display("${dollars}.{cents:0>2} {currency}")
+type Money { dollars: Int; cents: Int; currency: String; }
+
+type Side = enum { @display("buy") Buy, @display("other: {0}") Other(String) };
+```
+
+- A template has holes for fields (`{cents:0>2}`, with f-string specs) or,
+  on a variant, its payload positions (`{0}`). It holds no expressions.
+- `@display` goes only on a record that is already printable (no `Bytes`
+  field), or before an enum's variant. It is refused on an enum as a whole,
+  a set, a generic type and a locus.
+- `{x:?}` prints the structural form `Money { dollars: 12, … }`, past every
+  template; use it in logs of internals.
+- `T::display(v)` is the rendering as a function you can pass.
 
 ## Matching
 
@@ -427,6 +702,63 @@ Arms use `->`, not `=>`.
 
 Arms may be blocks. `_` is the catch-all and is required when the
 arms don't cover the domain.
+
+Match on a `String` with string-literal patterns, and put several
+patterns on one arm with `|`. Prefer this to a ladder of
+`if s == "lit"` tests: it names the subject once and has one
+catch-all.
+
+```hale
+return match verb {
+    "assign" | "unassign" -> verb + " <name>",
+    "close" -> "close <name>",
+    _ -> "unknown verb",
+};
+
+return match e {
+    CtlError::Invalid(p) | CtlError::NotFound(p) -> p,
+    CtlError::NotReady(h) -> f"not ready: {h}",
+};
+```
+
+Against a value whose type is an enum, a pattern may name the
+variant with a leading dot: `.Invalid(p)` is `CtlError::Invalid(p)`
+when `e` is a `CtlError`. It works in every pattern position (arms,
+alternatives, `if let`, `let … else`), never as an expression, and is
+refused against anything that is not an enum (a set's member is still
+`Book(b)`):
+
+```hale
+return match e {
+    .Invalid(p) | .NotFound(p) -> p,
+    .NotReady(h) -> f"not ready: {h}",
+};
+```
+
+Every alternative binds the same names at the same types; a guard
+(`p1 | p2 if cond -> …`) covers the whole arm; exhaustiveness counts
+each alternative. `|` is top level only: `E::A(1 | 2)` is refused,
+write `E::A(1) | E::A(2)`. `hale check --warn-string-match` (or `hale
+verify --warn-string-match`) flags three
+or more `if x == "lit"` tests in a row on one string.
+
+When one pattern is the question, use `if let` (an expression with an
+`else`, its names scoped to the first block) or `let … else` (the names
+bound after it; the `else` block must leave with `return`, `fail`,
+`break` or `continue`, and a call such as `std::process::exit` does not
+count):
+
+```hale
+if let Side::Other(raw) = side { self.note_unknown(raw); }
+
+let Outcome::Result(index) = self.head.index(ask) else {
+    return RecordIndex { why: "the head refused the read" };
+};
+```
+
+A plain `let` of a pattern that can fail to match (`let E::A(x) = e;`)
+is refused with "add `else { … }`". There is no `Option`; this is the
+enum form of `or { return …; }`.
 
 ## Hard gotchas (codegen-v0 limits — don't fight these)
 
@@ -458,7 +790,8 @@ restriction, not a style preference.
   `spec/grammar.ebnf`.
 - Stdlib surface: `spec/stdlib.md`.
 - Form library (`@form(vec)`, `@form(hashmap)`,
-  `@form(ring_buffer)`): `spec/forms.md`.
+  `@form(ring_buffer)`, `@form(lru_cache)`, `@form(heap)`):
+  `spec/forms.md`.
 - Memory / capacity slots / projection classes:
   `spec/memory.md`.
 - Per-feature anchor programs (in-tree):
@@ -468,6 +801,8 @@ restriction, not a style preference.
   <https://github.com/hale-lang/pond>. Vendor via
   `hale.toml` → `hale fetch`; import as
   `import "vendor/pond/<lib>" as <alias>;`.
+- Pairing with a person on a habitat (not writing `.hl`):
+  [`agents/operator.md`](./agents/operator.md).
 - Sibling repos: <https://github.com/hale-lang/examples>,
   <https://github.com/hale-lang/bench>.
 
@@ -522,7 +857,7 @@ one-table summary of what the compiler checks for you.
 > loci-in-waiting — the smallest growth stage on the locus
 > gradient.
 
-If a thing has lifecycle, contracts, bus participation, modes,
+If a thing has lifecycle, contracts, bus participation,
 closures, capacity slots, or projection class, it is a
 fully-grown **locus**. If it is pure data (record, returnable by
 value, no flow), it is a **type**. The two are points on one
@@ -582,12 +917,16 @@ the order you should reach for them:
    String/Bytes reassign that fits the existing buffer — all
    reuse existing storage, zero new bytes.
 3. **Replace and let it retire.** `self.f = Struct { ... }`
-   whole-value replace memcpys the struct bytes in place, and —
-   since v0.11.3 — *retires* the replaced String clones at the
-   method's activation boundary, recycling them on the next
-   store. Steady-state replace of a scalar/String struct holds
-   the arena flat. (Structs carrying `Bytes` / nested compound
-   fields aren't fully retired yet — see §7.)
+   whole-value replace memcpys the struct bytes in place, and
+   *retires* what only the replaced value reached at the method's
+   activation boundary, recycling it on the next store: its String
+   clones (since v0.11.3), its `Bytes`, and its nested records,
+   tuples, arrays and payload enums with everything under them.
+   Steady-state replace of any struct holds the arena flat, and so
+   does a tuple, array or payload-enum field replaced whole. A nested block the new value
+   carries over from the field itself (`self.f = F { n: i, inner:
+   self.f.inner }`) is kept, not copied; one it takes from anywhere
+   else is copied, so a field never shares a block it will retire.
 4. **Bound the container.** `capacity` slots, `bounded[T; N]`,
    `@form(ring_buffer)` / `@form(lru_cache)` are cap-bounded by
    type.
@@ -598,19 +937,29 @@ the order you should reach for them:
    after delivery.
 
 One structural consequence to internalize: **a `run()` loop is a
-single never-ending activation.** Nothing scratch-based reclaims
-inside it, and pending retires never flush. Hot per-iteration
-work belongs in a *method called from* the loop — the method
-boundary is the reclaim point. (This is why every churn example
-in this guide runs its body through a method.)
+single never-ending activation.** Its method scratch never resets
+and pending retires never flush. What an iteration makes is
+reclaimed when the iteration ends — a method's loop body gets a
+region of its own per iteration — as long as the body keeps
+nothing past it: it assigns no binding declared before the loop a
+value that is not a scalar or a locus reference, hands a call only
+its own values, scalars and bare locus references (a callee could
+write into anything else), makes no locus,
+and uses no outer `bounded` or `BytesMut`. So `let c =
+body.chunk() or { break; }; h.update(c);` straight in `run()` is
+flat. A body that has to carry a heap value from one iteration to
+the next, or that churns a field of `self`, belongs in a *method
+called from* the loop — the method boundary is the reclaim point
+for those. (This is why the churn examples in this guide run
+their bodies through a method.)
 
 ---
 
 ## 2. The shape catalog
 
-Seven idiomatic shapes. Every locus or free fn in a well-written
-program matches one; code that doesn't should be reconsidered
-against the catalog before shipping.
+Eleven idiomatic shapes. Every locus, type or free fn in a
+well-written program matches one; code that doesn't should be
+reconsidered against the catalog before shipping.
 
 ### 2.1 App locus — outer encapsulation
 
@@ -621,6 +970,10 @@ whole run; `fn main()` reads argv, instantiates it, exits.
 locus Onboard {
     params { dir: String = "fixture"; flavor: String = "go"; }
     run() { drive(self.dir, self.flavor); }
+}
+
+fn drive(dir: String, flavor: String) {
+    println("onboarding ", dir, " ", flavor);
 }
 
 fn main() {
@@ -634,8 +987,19 @@ fn main() {
   app self-demos with no flags).
 - Statement-position literals fire-and-forget: the locus runs and
   dissolves at fn-return.
-- Lifecycle bodies reject `return` — factor short-circuit logic
-  into a free helper called from `run()`.
+- A lifecycle body short-circuits with `return;` as a method does
+  (`birth`, `run` and `dissolve` alike).
+- A process a platform supervises (a service, a worker a deployment
+  runs) declares `probes: std::observe::Probes = std::observe::Probes
+  { port: self.probe_port };` among its main locus's params, the port a
+  param like any other, and lets the runtime answer `/healthz` and
+  `/readyz`; never a hand-written health route, which answers from the
+  very pool it is meant to judge. A CLI or a one-shot job declares none.
+- An organism that fronts itself with more than the standard face names
+  each as a param of its main locus, `admin: dna::Face = dna::Face {
+  app: "faces/admin", roles: "operator", consumes: "Orders", port: 8801 };`
+  (lists are space-separated names); the compiler reads the literal into
+  the description. Never a manifest table or a hand-started process.
 
 ### 2.2 Namespace locus — empty params, methods only
 
@@ -643,7 +1007,7 @@ A coherent vocabulary of pure helpers wrapped in a locus with
 empty (or config-only) `params { }`. The language's substitute
 for "module of functions" / "static class".
 
-```hale
+```hale,fragment
 locus Morpheme {
     params { flavor: String = "go"; }
     fn lookup_morpheme(m: String) -> String { ... }
@@ -663,7 +1027,7 @@ vocabulary becomes visible; leave unrelated helpers as free fns
 
 The full lifecycle for a thing that genuinely runs over time.
 
-```hale
+```hale,fragment
 locus Listener {
     params {
         host: String = "127.0.0.1";
@@ -693,7 +1057,7 @@ A let-bound locus literal lives for the fn body and dissolves at
 scope exit (the m82 dissolve-timing rule).
 
 ```hale
-fn handle_one_connection(conn_fd: Int, on_conn: fn(std::io::tcp::Stream)) {
+fn handle_one_connection(conn_fd: Int, on_conn: fn (std::io::tcp::Stream)) {
     let s = std::io::tcp::Stream { conn_fd: conn_fd, owns_fd: false };
     on_conn(s);
 }
@@ -739,9 +1103,10 @@ This shape recurs across every production codebase surveyed (a
 downstream service defines it four times; `pond` and `bench`
 pervasively). Conventions learned there:
 
-- Cell types must be **unqualified in-seed structs** — not loci,
-  not qualified paths (F.1 constraint; forces cell decls into
-  the same seed).
+- Cell types are **data, never loci** — a locus cell is refused
+  (§7, deliberate absences). A struct from an imported seed or the
+  stdlib is a cell type like an in-seed one (`shared::Quote`,
+  `std::http::Request`).
 - `@form(hashmap)` iterates in **bucket order** — add a
   `seq: Int` field if consumers need insertion order.
 - `@form(hashmap)` has no delete — model removal with a
@@ -749,6 +1114,28 @@ pervasively). Conventions learned there:
 - Scalar `[T; N]` fixed arrays are the zero-alloc alternative
   when the population is fixed: `causality` runs its whole game
   state on SoA fixed arrays and uses **zero** `@form` loci.
+
+### 2.5b Membership set — `@form(set)`
+
+When the question is *is this present* rather than *what is stored
+here*, use `@form(set)`. It is the hashmap slot and runtime with a
+different surface:
+
+```hale
+type Item { key: String; }
+
+@form(set)
+locus Seen { capacity { pool items of Item indexed_by key; } }
+```
+
+`insert(v)` / `contains(k) -> Bool` / `remove(k)` /
+`len()` / `is_empty()`.
+
+The reason not to reach for `@form(hashmap)` with a throwaway value:
+membership then reads `get(k) or false` at every call site — the
+value plumbing leaking back out of a container whose value nobody
+wants. Sync disciplines work identically (`@form(set, sync =
+striped)`).
 
 ### 2.6 Shape type — pure data, no flow
 
@@ -760,6 +1147,82 @@ Returnable by value; no lifecycle. Types may hold `fn(...)`
 fields. If methods accumulate on a concept, it has flow — it
 wanted to be a locus.
 
+### 2.6b Secret-owning locus — `@sealed`, one classified operation
+
+Key material, a token, anything the rest of the program must never
+hold. The shape is not an analysis; it is the ownership model doing
+its job with one word added.
+
+```hale,fragment
+@sealed locus Signer {
+    params { env_var: String = "SIGNING_KEY"; key: Bytes = b""; }
+
+    birth() { self.key = std::bytes::from_string(std::env::var(self.env_var)); }
+
+    fn ready() -> Bool { return len(self.key) > 0; }
+
+    @effects(is: { secret_use })
+    fn sign(m: Bytes) -> Bytes {
+        if !self.ready() { return b""; }
+        return std::crypto::hmac_sha256(self.key, m);
+    }
+}
+```
+
+Four rules, each load-bearing:
+
+- **`@sealed`.** Loci are otherwise *not* field-encapsulated —
+  `self.signer.key` typechecks from anywhere holding the locus — so
+  this is what makes "the key never leaves its owner" a fact the
+  compiler knows rather than one you verify by reading. It covers
+  reads *and* writes: a locus whose state can be replaced from
+  outside lets a caller choose the key.
+- **Take the NAME of a source, not the bytes.** `env_var:` /
+  `key_file:`, loaded in `birth`. Param initialization is
+  deliberately unrestricted — a parent writing `Signer { key: … }`
+  already holds what it passes — so material arriving as a
+  constructor argument means some line of the application held it.
+  Make `birth` the only writer, including the no-source case;
+  otherwise a caller can seed it regardless.
+- **Refuse when unavailable.** Every privileged method must consult
+  `ready()`. A signer that computes under an empty key returns a MAC
+  anyone can forge.
+- **Classify the one privileged method** with `secret_use`, so the
+  law can find it.
+
+When a revealed credential has to be reshaped on its way out — a client
+secret percent-encoded into a form body — reshape it in the statement
+that sends it, with what only computes a value (`std::url::encode`, a
+conversion, `+`) or a fn of your own built from those: the result stays
+the secret, held to the same one statement. A helper that also logs,
+stores or calls a method is refused, and the message names that call.
+**[error]**
+
+A sealed locus may not also carry `contract { expose … }`: sealing
+denies every external read, so the expose grants nothing, and the pair
+is rejected rather than left to read as permission. Callers use the
+locus's methods.
+
+Then the application states its own rule with claim forms that
+already exist:
+
+```hale,fragment
+claims {
+    no_plugin_secrets: forbid reaches(plugins, effects(secret_use));
+    one_op_per_request: bound secret_use <= 1 on paths from handlers;
+    vault_confined: require sealed(all vaults);
+}
+```
+
+Prefer `std::secret::Signer` / `Credential` to writing your own.
+Write your own when the operation is neither HMAC nor credential
+comparison, and keep it small enough to read: **the sealed locus's
+own body is trusted**, which is the assumption the shape rests on.
+
+This is confinement, not information flow. A signature *derived* from
+the key is not tracked, and a constant-time compare still lets the
+verdict be published.
+
 ### 2.7 Error-check fn — value error → structural failure
 
 A locus method that catches a `fallible` call's error and decides
@@ -767,22 +1230,23 @@ between recovery (substitute a value) and escalation (drain and
 notify the parent) pairs an `or self.method(err)` clause with an
 `epoch inline` closure:
 
-```hale
+```hale,fragment
 locus DbConnection {
     params { conn_fd: Int = -1; last_error: String = ""; }
     bus { subscribe ExecuteQuery as on_query; publish QueryResult; }
 
     closure fatal_io { captures: last_error; epoch inline; }
 
-    fn handle_io(e: DbError) -> Row {
+    fn handle_io(e: DbError) -> Row fallible(ClosureViolation) {
         self.last_error = e.detail;
         if e.kind == "send_failed" { violate fatal_io; }
         return Row { data: "" };
     }
 
     fn on_query(q: Query) {
-        let r = send_query(self.conn_fd, q) or self.handle_io(err);
-        if !self.draining { QueryResult <- r; }
+        let r = send_query(self.conn_fd, q)
+            or (self.handle_io(err) or { return; });
+        QueryResult <- r;
     }
 }
 ```
@@ -791,9 +1255,13 @@ locus DbConnection {
   audit-state update and the escalation choice.
 - `violate NAME;` diverges: the runtime synthesizes a
   `ClosureViolation`, sets `draining`, routes to the parent's
-  `on_failure`. Guard downstream sends with `if !self.draining`.
+  `on_failure`.
+- A method that returns a value and may violate is `fallible(ClosureViolation)`
+  (the checker refuses it otherwise), so the violation is the call's
+  failure and the caller's `or` says what happens next: here, nothing
+  is published.
 - The two-channel rule: substrate-facing surfaces (lifecycle,
-  modes, closure assertions, bus handlers) cannot declare
+  closure assertions, bus handlers) cannot declare
   `fallible(E)`; user-declared `fn` members and free fns can.
   See `spec/decisions.md` F.27.
 - Loci whose methods can't return through the value channel use
@@ -801,6 +1269,471 @@ locus DbConnection {
   `last_kind` / `last_errno` fields the caller reads after a
   sentinel return (`pond` logfmt's file sink is the reference
   shape).
+
+### 2.8 Quantity — a counted unit, not a bare Int
+
+Declare a quantity when a number has a unit a reader could get
+wrong: money, time, bytes, ticks. The value is still the `Int` it
+counts, but the compiler now refuses the mix-ups (`5ms + 4KiB`, a
+bare count where a duration goes) and makes every exact conversion
+for you.
+
+```hale
+unit cent;
+unit USD = 100 cent;
+unit B;
+unit KiB = 1024 B;
+unit mK;
+
+type Money = quantity Int in cent;
+type ByteCount = quantity Int in B;
+type TempDelta = quantity Int in mK;
+type Celsius = point TempDelta { origin: 273_150 mK; }
+
+type Line { qty: Int; price: Money; }
+
+fn total(l: Line) -> Money { return l.qty * l.price; }
+
+fn main() {
+    let l = Line { qty: 3, price: 12USD };
+    let cap: ByteCount = 4KiB;
+    let room = Celsius(21_000mK);
+    let started = std::time::monotonic();
+    if std::time::monotonic() - started > 50ms { println("slow"); }
+    println(total(l), " ", cap, " ", room);
+}
+```
+
+- **Name the catalogue once.** A unit is one node of the whole
+  program, so it is declared once, in the seed that owns its domain;
+  an importer writes `12USD` with no prefix, and a second `unit
+  cent;` anywhere in the program is an error. Time is declared
+  already: `ns` to `day`, `Duration` and `Time` are the stdlib's.
+- **A point for a reading whose zero is a convention** — a
+  temperature, a price, an instant (`Time` is one). Two points
+  differ by a quantity and never add; `origin:` says where the
+  point's zero sits.
+- **Hold clock readings as `Time` and `Duration`**, not as `Int`
+  nanoseconds: every sum, difference, scaling and comparison of them
+  is typed, and the representation is the same `i64`.
+- **A bare `Int` is right for a count of things** — an index, a
+  length, a number of items (`qty` above). `qty * price` is `Money`;
+  the count has no unit to get wrong.
+
+Narrowing is C8. The contract is `spec/units.md`, the walk-through
+the book's "Units, end to end".
+
+### 2.9 Message union — a set type
+
+When a message is one of several kinds and each kind is a record of its
+own, the union is a **set** of those types. The member's type is the
+tag, so nothing is named twice:
+
+```hale
+type NewOrder { id: Int; qty: Int; }
+type Cancel { id: Int; }
+type Inbound = NewOrder | Cancel;
+
+fn parse(line: String) -> Inbound {
+    if line == "cancel" { return Cancel { id: 1 }; }
+    return NewOrder { id: 2, qty: 5 };
+}
+
+fn describe(m: Inbound) -> String {
+    return match m {
+        NewOrder(n) -> "new " + to_string(n.qty),
+        Cancel(c) -> "cancel " + to_string(c.id),
+    };
+}
+
+fn main() { println(describe(parse("cancel"))); }
+```
+
+- **A set or an enum.** A set when the kinds are records with a life
+  of their own: a handler method takes each one, a surface row names
+  it, another set reuses it. An enum when the kinds are tags, or small
+  payloads that mean nothing outside the union (`type Status = enum {
+  Up, Degraded(String), Down };`).
+- **Match without `_`.** `match` names each member by its type and is
+  exhaustive. Leave the `_` arm out, so a member added to the set fails
+  the build at every match that does not handle it. **[error for a
+  non-exhaustive match]**
+- **The place gives the set its type.** A member becomes the set where
+  a set is expected: a return, an argument, a typed `let`, a field. An
+  `if` or a `match` whose arms are different members is not joined into
+  a set ("if-expression arms have mismatched types"). Give the branch a
+  fn that returns the set, as `parse` does. **[error]**
+- **Members are structs or enums.** To put an `Int` in a set, give it a
+  type of its own (`type Count { n: Int; }`). A set is not a member of
+  another set: list its members instead. **[error]**
+- Underneath, a set is the enum whose variants are its members, at an
+  enum's cost. On an API surface it crosses as that enum, with the
+  member's type name as the tag (`{"Cancel": {"id": 1}}`).
+
+When another locus consumes the union, a seam (2.10) writes the dispatch
+for you. Don't write it by hand.
+
+### 2.10 Seam — decoder, handler, encoder in one tower
+
+A protocol edge is three pieces that should not know each other: a
+decoder that knows the bytes, a handler that knows its domain, and an
+encoder that writes the answer. Write each as a locus and let a `seam`
+stitch them. The compiler writes the dispatch and checks it.
+
+```hale
+type NewOrder { id: Int; qty: Int; }
+type Cancel { id: Int; }
+type Ack { id: Int; }
+type Reject { id: Int; why: String; }
+type WireError { at: Int; }
+type Inbound = NewOrder | Cancel;
+type Outbound = Ack | Reject | WireError;
+
+locus Wire {
+    fn decode(b: String) -> Inbound fallible(WireError) {
+        if b == "cancel" { return Cancel { id: 1 }; }
+        if std::str::starts_with(b, "new ") {
+            let qty = std::str::parse_int(b[4..]) or { fail WireError { at: 4 }; };
+            return NewOrder { id: qty * 10, qty: qty };
+        }
+        fail WireError { at: 0 };
+    }
+    fn encode(o: Outbound) -> String {
+        return match o {
+            Ack(a) -> "ack " + to_string(a.id),
+            Reject(r) -> "reject " + r.why,
+            WireError(e) -> "bad frame at " + to_string(e.at),
+        };
+    }
+}
+
+locus Desk {
+    params { open: Int = 0; }
+    fn new_order(n: NewOrder) -> Outbound {
+        if n.qty > 10 { return Reject { id: n.id, why: "too big" }; }
+        self.open = self.open + 1;
+        return Ack { id: n.id };
+    }
+    fn cancel(c: Cancel) -> Outbound {
+        self.open = self.open - 1;
+        return Ack { id: c.id };
+    }
+}
+
+locus Gateway {
+    params { wire: Wire = Wire { }; desk: Desk = Desk { }; }
+    seam answer(frame: String) -> String {
+        frame
+            -> self.wire.decode
+            -> self.desk
+            -> self.wire.encode;
+    }
+}
+
+fn main() {
+    let g = Gateway { };
+    println(g.answer("new 3"), "; ", g.answer("cancel"), "; ", g.answer("??"));
+}
+```
+
+- **A locus hop is the dispatch.** `self.desk` sends each member of
+  `Inbound` to the `Desk` method whose parameter takes it. Coverage is
+  checked at every boundary, in both directions. A member that no method
+  takes, or that two methods take, is refused by name: "`self.desk` has
+  no method taking `Cancel`, which reaches it from `self.wire.decode`:
+  every member has one eater". So is a member that a method hop's
+  parameter does not hold. This replaces a hand-written `match` that
+  forwards each member to a method, whose `_` arm is where a new member
+  goes missing at run time. The seam is also the cheaper of the two: it
+  hands a split set back in its own frame, with no tag read and no
+  switch (S14). **[error]**
+- **A protocol failure is an answer.** Make the decoder's error a member
+  of the output set, as `WireError` is of `Outbound`. It enters the
+  chain at the first later hop that takes it, and the encoder writes the
+  reject. A failure that no later hop takes needs the seam's `or end;`
+  (the flow ends; a callable seam fails with it) or `or violate
+  <closure>;`. Without one it is refused, naming the hop and the type.
+  **[error]**
+- **Closed or callable.** With a source and a sink, `seam {
+  self.feed.next() -> … -> self.log.write; }` is the locus's `run`: it
+  pulls from the source until the source fails, and the locus
+  declares no `run` of its own. Without them, `seam name(x: T) -> R { x
+  -> …; }` is a method. One frame of a closed seam is a turn, a method
+  of its own that `run` calls, so what a frame's hops make is freed when
+  the frame ends and a gateway that runs for hours holds flat. **[error
+  for a closed seam beside a `run`]**
+- **One tower.** Hops are the locus's own methods and children, called
+  directly and inlined. Nothing is queued, and no union is built that
+  the program did not declare. A hop on an interface is refused, because
+  the method it calls is not known statically. So is a hop on a child
+  that `placement` puts on another pool: across pools, use the bus.
+  **[error]**
+- **An API receiver is this shape, written for you.** Each row of a
+  served surface is a seam on its receiver. One decoder turns the body
+  into the row's request type, the dispatch hands it to your method,
+  and one encoder writes the answer, your error, or the server error. A
+  handler is an ordinary method over its own types. It never sees
+  bytes, and there is nothing to hand-write.
+
+### 2.11 Wire record — what a surface carries
+
+The records that a surface's rows name are its contract. The codec, the
+description, the generated clients and the digest all read them, so
+choose each field's shape for what the caller must be able to say:
+
+```hale
+role operator;
+
+type Status = enum { Up, Degraded(String), Down };
+type Check { name: String; status: Status; }
+
+type HealthQuery {
+    verbose: Bool = false;
+    since?: Time;
+}
+
+type Health {
+    checks: bounded[Check; 16] indexed_by name;
+    note?: String;
+}
+
+type Problem = enum { @not_found NotFound(String), @unavailable Busy };
+type Restart { name: String; }
+
+api Ops requires: [operator] {
+    rpc Probe::health requires: [];
+    rpc Probe::restart;
+}
+
+locus Probe {
+    fn health(q: HealthQuery) -> Health {
+        let mut h = Health { };
+        h.checks.push(Check { name: "db", status: Status::Up }) or discard;
+        h.checks.push(Check { name: "cache", status: Status::Degraded("cold") }) or discard;
+        if q.has_since {
+            h.note = "since " + std::time::iso8601(q.since);
+        }
+        return h;
+    }
+    fn restart(r: Restart) -> Health fallible(Problem) {
+        if r.name != "db" { fail Problem::NotFound(r.name); }
+        return Health { };
+    }
+}
+
+fn main() {
+    let p = Probe { };
+    let q = HealthQuery::api_decode("{\"since\":\"2026-10-18T00:00:00Z\"}") or HealthQuery { };
+    println(Health::api_encode(p.health(q)));
+}
+```
+
+```text
+{"checks":{"db":{"status":"Up"},"cache":{"status":{"Degraded":"cold"}}},"note":"since 2026-10-18T00:00:00Z"}
+```
+
+- **A default, when "not sent" means a value.** A caller that leaves
+  out `verbose: Bool = false` has said `false`. Use a defaulted field
+  wherever "not sent" and one value mean the same thing, of any type: an
+  enum's (`scope: Scope = Scope::key`), a record's or a computed one is
+  read as a literal's is, and the description lists none of them as
+  required. It costs neither side anything. Write it of literals,
+  constants, module fns and records of those: a default never reads
+  the scope of the literal that leaves it (C11), so the decoder builds
+  it on its own.
+- **An optional field, when "not sent" means not sent.** `since?: Time`
+  declares `since` and its presence flag `has_since: Bool`: the caller
+  may leave the key out or send `null`, and the handler reads the flag.
+  The encoder writes `note` only when `has_note` is set, and it never
+  writes a flag. Writing `h.note` sets `has_note`, and a literal that
+  leaves `note` out builds it absent, so neither side spells the flag.
+  A hand-written pair (`note: String = ""; has_note: Bool = false;`) is
+  the same shape on the wire; prefer the mark, which cannot forget the
+  flag (F.52). Never encode absence as a value the field's type can
+  hold (`""`, `-1`, the epoch): the description cannot say so, and a
+  client cannot tell it from a real value.
+- **A presence triple, when "not sent", "clear" and a value all differ.**
+  A PATCH keeps a field it is not sent, clears one sent as `null`, and
+  sets one sent a value. Declare it `note?: String clearable` (the pair
+  and a `clear_note` flag), and the handler reads `clear_note` before
+  `has_note`. Use it only where
+  a caller must be able to clear: on a pair, `null` and "not sent" are
+  one answer, which is the right one for every other input.
+- **A `std::json::Value`, when the program carries JSON it never
+  reads.** A seat's configuration, a change's before and after: declare
+  them `std::json::Value` and they cross byte for byte, described as any
+  JSON. Never a `String` holding JSON, which crosses double-encoded
+  (`"config": "{\"a\":1}"`) and is described as text. Reach for a record
+  as soon as the program reads a field of it.
+- **A map, when callers look entries up by name.** `bounded[Check; 16]
+  indexed_by name` crosses as `{"db": {…}, "cache": {…}}`, and in the
+  program it stays the bounded list it was, in order. A repeated key is
+  refused `duplicate_key`. When each entry is one value (a status, a
+  count), say so: `indexed_by name -> status` on a record of just the
+  two crosses as `{"db": "ok"}`. Without the arrow it stays a map of
+  records. Keep a plain `bounded` list when the order is
+  the meaning, when an entry has no `String` name, or when two entries
+  may share one. Either way the bound is part of the contract: size it
+  for the largest legitimate answer, and page past it (`type Page {
+  items: bounded[Item; 50]; more: Bool; }`).
+- **An enum, for a closed set of states.** `Status` crosses as `"Up"` or
+  `{"Degraded": "cold"}`, and the description lists the variants. A
+  `String` status crosses as any string, and every client re-invents
+  the list. An absent enum field is its default when it declares one,
+  and `missing_field` otherwise, unless the field is optional.
+- **An error type that says which thing went wrong.** With
+  `fallible(Problem)`, where `Problem` is an enum or a set of error
+  records, a caller branches on the variant. A record of `code: String`
+  makes it parse prose.
+- **A class on every error variant that has one.** `@not_found`,
+  `@conflict`, `@invalid`, `@forbidden` and `@unavailable` say what kind
+  of failure a variant is, and each transport answers with its own
+  status for it: HTTP 404, 409, 422, 403 and 503 (with a
+  `Hale-Error-Class` header, since a refusal can share the status), gRPC
+  `NOT_FOUND`, `ABORTED`, `INVALID_ARGUMENT`, `PERMISSION_DENIED` and
+  `UNAVAILABLE`, a Unix reply its `"class"`. MCP's error object has no
+  place for one, so there the description says it. A variant with no
+  class is the plain handler error (422, `FAILED_PRECONDITION`), so
+  leave a variant unclassed only when none of the five fits. A class is
+  contract: declaring, changing or removing one moves the digest.
+  **[error for a word that is not a class]**
+- **Roles once, on the surface.** `api Ops requires: [operator]` is the
+  default of every row, and a row that differs says so (`requires: []`
+  for anyone). It is the same table, with the same digest, as writing
+  the roles on each row.
+- **Evolve by adding members.** Each member has a digest of its own,
+  which moves only when that member's request, response, error or roles
+  change. A client built against a member keeps working while the
+  surface gains others. Changing the shape of a member refuses every
+  client that names its old digest (`digest_mismatch`). So a new
+  capability is a new row, and an incompatible change is a new member
+  (`place_v2`) or a new surface, served beside the old one.
+- **Speak the codec; don't hand-roll JSON.** Where a program writes the
+  wire itself (a streamed event, a hand-written router, a test),
+  `T::api_encode(v)` and `T::api_decode(text)` are the surface's own
+  codec, as strict as a served row. JSON built with `+` is a second
+  encoder, and it drifts.
+- **Routes on the rows; don't hand-roll a router.** A program that has to
+  answer `GET /healthz` and `POST /v1/chat/completions` declares them on
+  the surface, `rpc Probe::live at "GET /healthz";`, and serves it with
+  `http::Rest`, not a `std::http::Server` whose handler matches
+  `is_route` by hand. The matcher, the `404`, the `405` with `Allow`,
+  `OPTIONS`, `HEAD` and CORS are generated from the table, the
+  bearer and the roles are the rows' own, and an ambiguous pair is a
+  refused line at the check, not a first match that depends on the order
+  of an `if` chain. Name a path parameter after the request's field
+  (`{id}`), and keep the `status:` honest (`201` for a create, `204` for
+  a delete with nothing to say). Leave the cross-origin write guard on:
+  a client sends `Content-Type: application/json`, a page on another
+  origin is listed in `cors:`, and a body larger than 1 MiB is a
+  `max_request_bytes:` on the transport, not a second server.
+- **What the rows cannot say goes to the fallback, on the same port.** A
+  stream, an SSE feed or a connection takeover beside the rows is an
+  `http::Rest { …, fallback: self.data_plane }` handler, not a second
+  `std::http::Server` on another port (two origins, and CORS between
+  them). Keep every path a contract can describe a row; the fallback
+  gets only what no row's path matches, carries its own authentication
+  (the exposure's bearer and roles gate the rows only), and is placed on
+  the exposure's `where async_io` pool. **[convention]**
+- **Import a surface you call; don't transcribe it.** Another
+  service's operations are an `api NAME from openapi "…"` (or `from mcp
+  "…"`) block that `hale api import` writes from its document, committed
+  and never edited: re-import to change it. Run `hale api drift` (or
+  `hale check --api`) where the service's changes should stop you, so a
+  row it removed or reshaped is a named line, not a decode failure at run
+  time. Records written by hand for the same JSON drift silently.
+- **Call it through a client; don't hand-roll the request.** A call to
+  another system is a method of an `api::client(NAME, http::Client { … })`
+  (or `mcp::Client { … }`) param, its bearer from `principals:`
+  (`std::api::VaultPrincipals`), never a `std::http` request with JSON
+  built and parsed by hand. Match the row's outcome enum whole: `Lost` and
+  `Refusal` are answers, not exceptions. The call is then an effect
+  (`client(NAME)`), so a claim can keep it out of the loci that must not
+  reach the network.
+
+### 2.12 Repository — `@repo(T)`, one class per method
+
+State that matters (an order, a ledger row) lives behind a repo: a locus
+marked `@repo(T)` that the compiler holds to the whole method set over
+the key the `db` tag names, with one state class on each method and, on
+every write, whether repeating it is safe. Hand-write the driver; keep
+validation in a wrapper that calls inward, not in the driver.
+
+```hale
+type Item { id: Int `db:"id,key"`; n: Int; }
+type ItemError = enum { @not_found Missing };
+
+@repo(Item)
+locus Items {
+    @effects(is: { reads(Item) })
+    fn get(id: Int) -> Item fallible(ItemError) { fail ItemError::Missing; }
+    @effects(is: { creates(Item) }) @idempotent
+    fn create(o: Item) -> Item fallible(ItemError) { return o; }
+    @effects(is: { writes(Item) }) @not_idempotent
+    fn put(id: Int, o: Item) -> Item fallible(ItemError) { return o; }
+    @effects(is: { deletes(Item) }) @idempotent
+    fn remove(id: Int) fallible(ItemError) { }
+}
+
+fn main() { let i = Items { }; }
+```
+
+- **Answer the idempotency question at every write.** There is no
+  default: a write without `@idempotent` or `@not_idempotent` is refused,
+  and a `reads` with either is. **[error]**
+- **An extra method needs a class.** `find_by_customer` is fine; a method
+  with no class is refused. **[error]**
+- **Atomicity is one repo call.** A `get` then a `put` is two operations.
+  (`crates/hale-types/tests/repo_check.rs` pins the refusals.)
+
+### 2.13 Fleet — a deployment of other seeds' mains
+
+A deployment is a seed of its own holding one `fleet locus`: its params
+are other seeds' `main` loci, through their imports; `placement` gives
+each a default host or replica count; `bindings` names the topics that
+wire them, each with a declared `subject:`; `claims` state the law
+across the instances. It holds no code and never runs: `hale fleet
+check <seed>` derives the routes from the instances' artifacts and
+judges the claims over them as one graph.
+
+```hale,fragment
+import "../desk" as desk;
+import "../venue" as venue;
+import "../shared" as t;
+
+fleet locus Prod {
+    params {
+        orders: desk::Orders;
+        gw: venue::Gateway;
+    }
+    placement {
+        orders: host("box-a");
+        gw: replicas(2);
+    }
+    bindings {
+        t::OrderRequest: unix("/run/orders.sock");
+    }
+    claims {
+        one_desk: count publishers(topic t::OrderRequest) == 1;
+        no_return: forbid reaches(gw, orders);
+    }
+}
+```
+
+- **A fleet seed holds its fleet and its imports, nothing else.** It
+  never runs: a `fn` (an `@export` one too), a `locus`, a `type` or a
+  `target` beside the fleet is refused, and `hale build` refuses the
+  seed and builds each instance from its own. **[error]**
+- **An end that binds the subject binds it over the route's
+  transport.** The fleet's binding configures the route; an instance
+  whose own main binds the subject over another transport kind is
+  refused. **[error]**
+- **Give every wired topic a `subject:`.** A local wire name cannot
+  join two programs. **[error]**
+- **Count instances in the fleet, not in a main.** `count
+  publishers(topic T) == 1` in a fleet counts deployed instances, so
+  `replicas(2)` of a publisher violates it. (`crates/hale-cli/tests/fleet_locus.rs`
+  pins the derivation and the refusals.)
 
 ### Naming conventions
 
@@ -812,10 +1745,51 @@ locus DbConnection {
 | Free fn | bare snake_case | `drive`, `handle_one_connection` |
 | Bus subject | dot-separated, lowercase | `log.app.db` |
 | Constants | UPPER_SNAKE_CASE | `STDLIB_AP_SOURCE` |
+| Unit | its symbol: short, in the case its domain writes it | `ms`, `bp`, `cent`, `KiB`, `USD` |
+
+A unit name is written against a number with no space (`500ms`,
+`3bp`), so it reads like the stdlib's time units: short and mostly
+lower-case, with an established symbol keeping its case (`KiB`,
+`mK`). Two names are refused outright: one a
+literal already owns as a suffix (`d` is the Decimal literal's, `e5`
+a Float exponent — "unit `d`: a unit named `d` collides with the
+Decimal literal's suffix: `3d` is the Decimal `3`; give it another
+name"), and a builtin type's (`Bytes`, `String`), which a type
+position reads before any declaration. Hence `ByteCount`, not
+`Bytes`, for a count of `B`.
 
 Library exports: pick short lowercase import aliases; name decls
 to read naturally under the alias (`fin::Quote`, not
 `fin::FinQuote`). See `spec/projects.md` for the seed model.
+
+### This document is tested
+
+`spec/styleguide.md` is the most prescriptive file in the repo, and
+until 2026-08-03 nothing checked a line of it. That is how §7 came to
+assert that a generic payload enum "compiles, constructs, and matches
+today" when it does not construct — the claim was written once and
+never executed again.
+
+Two gates now run in the normal suite:
+
+- **Snippets.** Every ```hale block must parse *and typecheck*.
+  Partial sketches opt out with ```hale,fragment; deliberately-wrong
+  anti-patterns use ```hale,counter, so a reader of the source can
+  tell "incomplete" from "wrong on purpose".
+  (`hale-types/tests/styleguide_snippets.rs`)
+- **Claims.** §7's assertions about what the language does *not* do
+  are pinned as tests, and so are the refusals and measurements the
+  shapes and rules elsewhere rest on (2.9, 2.10, 2.11, 2.12, C9, S15,
+  S16). Absence is the thing nobody re-tests, so when a gap closes
+  the prose keeps saying it is open. If one of these changes, the
+  test fails and names the entry to update.
+  (same file, plus `hale-cli/tests/styleguide_claims.rs` for the
+  claims that are codegen limits rather than typecheck limits — a
+  split worth knowing, because those are invisible to `hale check` —
+  and for the retirement gaps, which only a running program's
+  resident set shows.)
+
+If you add a claim about the language here, add the test with it.
 
 ### Canonical form — `hale fmt` is the arbiter
 
@@ -829,23 +1803,76 @@ this list — run the tool:
   trailing operator) get one level.
 - Binary operators spaced; unary `-`/`!` tight; `.`/`::`/`..`
   tight; nothing inside `(` `)` `[` `]`; literal braces spaced
-  (`Rec { key: 1 }`, `{ }`); `:` tight-left except the spaced
-  `locus X : serves P` conformance colon; generics tight
+  (`Rec { key: 1 }`, `{ }`); `:` tight-left; generics tight
   (`Holder<Int>`); lifecycle parens tight (`run()`).
 - Blank lines collapse to at most one; no alignment padding
   (`let x   = 1;` becomes single-spaced — don't build alignment
   columns, they churn every diff); exactly one trailing newline.
 - Comments stay where you put them: own-line comments indent with
   the code, trailing comments sit one space after it.
+- Lines are 100 columns. A wider line is broken
+  by its shape: an `&&`/`||` chain one term per line with the
+  operator leading and the block's `{` on its own line after it, a
+  `+` chain at the operator, a call or a record literal one argument
+  or field per line with a trailing comma, a block written on one
+  line one statement per line.
+- A seam is always multi-line, one hop per line, whatever its width
+  and however few its hops: the head on the body's first line, each
+  `->` opening a line one level deeper, `or end;` / `or violate
+  NAME;` and the closing `}` on lines of their own. It is the one
+  shape fmt sets regardless of width, so a seam's line breaks are
+  fmt's, not yours.
 
-What fmt deliberately does **not** decide stays yours, and is
-where the rest of this guide applies: *where lines break* (fmt
-preserves your line structure, gofmt-style — there is no
-max-line-length rewrap), naming, comment content, and blank-line
-placement (it collapses runs, it never inserts or removes the
-single separators you chose). Write the shape; let the tool make
-it canonical. For agents this is load-bearing: canonical form
-means a model-written diff touches only the lines it changed.
+**Line structure.** fmt shapes long statements. Write a statement
+on one line and let `hale fmt` break it when it is too wide:
+it breaks every shape one way, so don't hand-wrap, and a line that
+fits it leaves alone (it never joins lines, so where a line that
+fits breaks is still yours — but for a seam, whose shape is fmt's). What fmt cannot do is name things, and
+one rule of line structure is about names: **a condition of more
+than three terms is extracted into a named predicate**, a `fn` whose
+name says what the terms decide. Four terms wrap into a column fmt
+can format but no reader can take in at a glance; the predicate's
+name is the rule the `if` applies, and its body is where the terms
+are listed, once:
+
+```hale
+// The four classes the board decides, named once.
+fn needs_board(change_class: String) -> Bool {
+    return change_class == "organization"
+        || change_class == "constitutional"
+        || change_class == "process-policy"
+        || change_class == "topology";
+}
+
+fn required_authority(change_class: String) -> String {
+    if needs_board(change_class) {
+        return "board";
+    }
+    return "leader";
+}
+
+fn main() {
+    println(required_authority("topology"));
+}
+```
+
+The rest of what fmt does not decide is where the rest of this
+guide applies: naming, comment content, and blank-line placement
+(it collapses runs, it never inserts or removes the single
+separators you chose). Write the shape; let the tool make it
+canonical. For agents this is load-bearing: canonical form means a
+model-written diff touches only the lines it changed.
+
+### Embedded text is a block string
+
+Text with a syntax of its own — a Hale program a test writes to disk,
+a SQL query, a JSON body — is a block string (spec/tokens.md § Block
+strings), written as it reads and indented with the code around it,
+never an escaped one-liner of `\"` and `\n`. The block is raw, so the
+embedded text's own escapes (`"a\n"` in a Hale string, `\"` in JSON)
+go in unchanged, and a reviewer reads the program a fixture runs
+instead of decoding it. Leave a blank line before the closing fence
+when the text is a file, which ends with a line break.
 
 ### Rolling the design
 
@@ -908,11 +1935,26 @@ websocket's client is the reference). **[convention]**
 - **One non-returning `run()` per classic cooperative pool** —
   a second never starts. Give daemons their own pool or pin
   them. **[convention]**
+- **Declare non-returning inline children last.** Params birth in
+  declaration order and an inline-on-main child's `run()` runs
+  synchronously during its own birth — so a keep-alive child
+  declared early means every later param is never **born**: its
+  `birth()` never runs, its subscriptions and sockets never
+  exist, and the process looks like it booted and idles. Declare
+  the blocker last, or move it off the main thread (`pinned` /
+  a non-`main` pool) — only the blocker's placement matters. The
+  compiler warns where it can prove the shape; absence of the
+  warning is not a guarantee. **[warn]**
 - A single-writer state locus read from other pools: pin it, and
   poll scalar fields across pools rather than sharing heap
   values. **[convention]**
-- TLS I/O never goes on an async_io pool (its recv blocks the
-  worker; no park integration yet — see §7). **[convention]**
+- TLS on an async_io pool parks like plain TCP: the handshake
+  (`connect`, `connect_within`, `upgrade`), `send_bytes` and every
+  read (`recv_bytes`, `recv_into`, `recv_stamped_into`) swap the
+  coroutine out while the socket is not ready, so the `std::http`
+  https client belongs there as much as the plain-http one. The
+  name lookup of a non-numeric host parks too, as a file call does
+  (GH #2532). **[convention]**
 
 ### C4. accept / release — flows, not residents
 
@@ -923,7 +1965,7 @@ until OOM — the canonical accept-loop leak. Declare
 `release(c: Child)` to make children **flows**, reclaimed when
 their `run()` completes; or `terminate` them from a handler.
 
-```hale
+```hale,fragment
 locus Conn {
     params { fd: Int = -1; }
     run() { while true { let f = recv(...); if f.closed { return; } ... } }
@@ -958,7 +2000,7 @@ bounded batch stay silent. **[warn]**
   instances each want their own slice of a topic's traffic, key
   the topic and filter at the subscription:
 
-  ```hale
+```hale,fragment
   topic Posted { payload: Msg; keyed_by room; }
   locus Room {
       params { name: String = "lobby"; }
@@ -976,6 +2018,37 @@ bounded batch stay silent. **[warn]**
   re-keying means dissolve + re-instantiate. `on_unmatched:`
   picks the no-match policy (swallow / fail / fallback).
   **[convention; the routing itself is checked]**
+- **A subscriber per connection is fine; key it by an `Int`.** A
+  connection's peer that subscribes to its own replies, built when the
+  connection opens and dissolved when it closes, costs the registry
+  nothing that outlives it: a dissolved subscriber's entry goes to the
+  next registration, so the registry holds what is live
+  (`bus_scope_local_subscriber.rs` churns 10,000 and counts the
+  table). Key it by the connection's `Int` id rather than a `String`:
+  a String key's copy is kept until the process exits, one per
+  subscriber.
+
+```hale
+type Reply { conn: Int; body: String; }
+topic Replies { payload: Reply; subject: "app.replies"; keyed_by conn; }
+locus Conn {
+    params { id: Int = 0; }
+    bus { subscribe Replies as on_reply where key == self.id; }
+    fn on_reply(r: Reply) { println(r.body); }
+}
+```
+
+  **[convention]**
+- **An adapter binding's literal is written whole.** The adapter in
+  `bindings { Topic: Relay { ... }; }` is built by the program's prelude,
+  before the `main` locus that declares it, so it is checked as an
+  expression in a free fn is: its fields cannot read that locus's params
+  (`Relay { url: self.url }` is refused at the read), and a statement that
+  acts on an enclosing locus (`terminate`, `violate`, a publish) is
+  refused there too.
+  Write the value in the literal, or give the adapter's own `params` the
+  default, and read configuration the adapter needs at run time (an
+  environment variable, a file) in its `birth()`. **[error]**
 - Inline the payload at the `<-` send site (`T <- Msg { ... }`
   publishes from a stack slot). Routing a payload through a free
   fn first anchors it in the caller's region — a per-publish leak
@@ -987,7 +2060,7 @@ bounded batch stay silent. **[warn]**
 String / enum-payload / guard arms) are all first-class. A
 command router over a String field is a `match`:
 
-```hale
+```hale,fragment
 fn on_command(f: Frame) {
     match std::json::find_string_field(f.json, "type") {
         "hello" -> self.on_hello(f),
@@ -1004,17 +2077,342 @@ rewrite on touch. F.18 exhaustiveness is checked in both
 positions; expression-position arms must agree on one type.
 **[error for non-exhaustive / mismatched arms]**
 
+### C6b. Prefer `only:` to an enumerated `none:`
+
+```hale,fragment
+@effects(only: { alloc })          // closed — future-proof
+@effects(none: { syscall, block, publish, time, entropy, env,
+                 ffi, spawn, recursion })   // open — rots
+```
+
+`none:` lists what is forbidden and permits everything else, so a
+contract meaning "this handler only allocates" has to enumerate every
+other class — and the list is a snapshot. Add a class to the language,
+or declare one of your own with `effect NAME;`, and every such
+contract silently permits it. The annotation still reads "only alloc"
+and no longer means it. Nothing fails; the certificate quietly
+weakens.
+
+`only:` states the permitted set and is checked against the complement
+computed at check time from the classes that actually exist. Nothing
+is written down that can go stale. **[convention — reach for `none:`
+only when you genuinely care about one or two classes]**
+
 ### C7. `@form` constraints (the sharp edges of 2.5)
 
-- Cell types: unqualified in-seed structs only. **[error]**
+- Cell types: data, never a locus. A struct from another seed or
+  the stdlib qualifies; spell the stdlib's time types bare, `Time`
+  and `Duration`
+  (§7). **[error]**
 - Hashmap iteration is bucket-order → `seq` field for order;
   no delete → tombstone. **[convention]**
-- A fixed-array *field* (`[Int; N]` on a struct) is out-of-line
-  storage — it dangles across a zero-copy SHM boundary even
-  though typecheck accepts it; SHM payloads need scalar fields.
-  **[convention — see §7]**
+
+### C8. Narrow with a policy, never by hand
+
+A conversion that divides can lose a remainder: `/` by a literal, a
+quantity into a coarser denomination (`.in(USD)`, a binding or a
+field of a coarser type). Each says what becomes of the remainder —
+`or floor`, `or ceil`, `or trunc`, `or half_up`, `or half_even`,
+`or <value>`, `or raise`, `or fail E { … }` — or the target type
+says it once with `{ round: …; }`:
+
+```hale
+unit cent;
+unit USD = 100 cent;
+type Money = quantity Int in cent;
+
+fn main() {
+    let fee: Money = 250cent;
+    let share = fee / 3 or half_even;
+    let dollars = fee.in(USD) or floor;
+    let count: Int = (fee.in(USD) or half_even) / 1USD;
+    let wait = 1500ms.in(s) or ceil;
+    println(share, " ", dollars, " ", count, " ", wait);
+}
+```
+
+Two reasons. The compiler refuses the bare form, at the site:
+
+```text
+type error: `Money` divided by 2 leaves a remainder: say what happens to the remainder: `or floor`, `or <value>`, `or raise`, or give `Money` a `round:` policy
+```
+
+And the policy is the reader's record of the rounding: a ledger
+that rounds half-even says so where it does, instead of in an
+`Int` division three calls away. Don't route around it by dividing
+`Int`s you pulled out of a quantity — that is the hand-rolled
+rounding the rule exists to name.
+
+The one division that takes no policy is a quantity's count in a
+unit, `fee / 1USD`: an `Int` quotient that truncates toward zero,
+as `Int`'s `/` does, and a runtime divisor (`d / n`) is the same
+integer division. When the count must round another way, narrow
+first, as `count` above does. **[error for an unnamed narrowing]**
+
+### C9. A `bounded` is a value: count it, build it from a literal, copy it whole
+
+A `bounded[T; N]` is a fixed-capacity list. Its operations are the
+intrinsics; a literal at a declared site builds one; a local, a return
+and a whole assignment each hold a copy of their own. Four edges follow,
+and the check refuses the wrong side of each:
+
+```hale
+type Row { names: bounded[String; 4]; }
+
+fn fill(r: Row) {
+    r.names.push("a") or discard;
+    r.names.push("b") or discard;
+}
+
+fn first_two() -> bounded[String; 4] {
+    let mut out: bounded[String; 4] = ["x"];
+    out.push("y") or discard;
+    return out;
+}
+
+locus Roster {
+    params { row: Row = Row { }; spare: Row = Row { }; }
+    fn refill() {
+        let mut mine = Row { };
+        fill(mine);
+        self.row = mine;
+        self.spare.names = first_two();
+        println(self.row.names.count(), " ", self.spare.names.count());
+    }
+}
+
+fn main() { let r = Roster { }; r.refill(); }
+```
+
+- **`x.count()`, not `len(x)`.** `len` of a `bounded` is refused, and the
+  diagnostic points at `count`. **[error]**
+- **A literal fits its capacity.** `let xs: bounded[Int; 4] = [1, 2, 3];`
+  is a list of three; `[]` is empty. A literal longer than the capacity
+  is refused where it is written, and so is a field default: a
+  `bounded` field starts empty. **[error]**
+- **Fill a local, then store it whole.** A fn that pushes a `String`,
+  `Bytes` or record into a `bounded` under its parameter allocates the
+  element in the frame that runs the call. Handed a place under `self`
+  (`fill(self.row)`), it would leave the locus holding elements that
+  frame frees, so that argument is refused. Fill a local the frame owns
+  and store it whole (`self.row = mine`), or return the list
+  (`first_two`), which anchors the elements in the locus's arena when it
+  is stored. **[error]**
+- **Whole assignment is a copy.** Assigning one `bounded` to a place or a
+  local of the same element type and capacity (`self.spare.names =
+  first_two()`) copies the elements and the count, and so does binding
+  a local from a place (`let mut l = self.row.names;`). A later `push`
+  on either side does not reach the other. Another element type or
+  capacity is refused. **[error for a mismatched type]**
+
+### C10. A served HTTP edge: cap it in your own shape, and stream from a pool that parks
+
+```hale,fragment
+std::http::Server {
+    port: 8080,
+    handler: Feed { },
+    max_request_bytes: 65536,
+    too_large: std::http::Response { status: 413, content_type: "application/json", body: "{\"error\":\"too large\"}" },
+};
+
+fn handle(req: std::http::Request) -> std::http::Response {
+    let w = std::http::SseWriter { conn_fd: req.conn_fd };
+    for t in self.ticks {
+        w.event(std::http::SseEvent { event: "tick", data: Tick::api_encode(t) }) or { break; };
+    }
+    return w.end();
+}
+```
+
+- **Set the request cap to what the API takes.** `std::http::Server`'s
+  `max_request_bytes` (1 MiB by default, at most 1 GiB) counts the whole
+  request, its head included. A declared body over the cap is answered
+  with `too_large` before any of it is read. Size the cap for the
+  largest legitimate request, and give `too_large` the API's own error
+  shape, so that a caller over the cap gets an answer it can parse.
+  **[convention]**
+- **Stream from an `async_io` pool.** A `BodyWriter` or `SseWriter`
+  holds its connection for as long as it streams. On a `where async_io`
+  pool each connection is a coroutine of its own, and a stream parks
+  only itself. Anywhere else the Server serves one connection at a
+  time, so a ten-second stream holds every other request for ten
+  seconds. A failed `chunk` or `event` means the client has gone: stop,
+  and return `w.end()`. Encode each event's data with `T::api_encode`
+  (2.11). **[convention]**
+- **Relay a stream through a reader and a writer.** To hand an
+  upstream's stream on as it arrives, read it with `std::http::SseReader`
+  (or `BodyReader`) and write each event to an `SseWriter` in one `while
+  true` loop, each side ending it with `or { break; }`: `let e =
+  up.event() or { break; }; w.event(e) or { break; };`. Check
+  `up.body.status` before building the writer, while an ordinary
+  `Response` can still answer, and give the reader a `timeout_ms` as
+  long as the stream may run (`0` for none). Do not speak HTTP/1.1 over
+  `std::io::tcp` to stream: the reader de-chunks, splits events, takes
+  https and keeps the deadline. **[convention]**
+- **A streamed request presents its credential as `bearer:`.** A
+  `BodyReader` or `SseReader` behind a token takes the
+  `std::secret::Credential` itself, `bearer: self.key`, and never a
+  header built with `reveal_text()`: the credential writes its line onto
+  the wire, so no field of the reader, deferred or not, ever holds the
+  token. `hale check` refuses the reveal into a deferred reader's `req`.
+  A download that may redirect sets `follow_redirects` to a small bound
+  on the reader's request, never a large one to be safe: the reader
+  drops the credential itself when the origin changes and refuses a
+  downgrade to http. **[convention]**
+- **A relay that answers something else reads with a bounded wait.**
+  When the relay also serves a control channel (a cancel, a new
+  assignment), read with `up.event_within(ms)` (or `chunk_within`): on
+  `err.kind == "idle"` serve the control channel, then read again; any
+  other failure ends the loop as before. The stream stays open across
+  each `idle` and nothing read is lost, so the deadline stays the
+  stream's whole length and is never shrunk to make room for the
+  control channel. Build the reader `deferred: true` so the wait for
+  the upstream's head is bounded the same way: the loop's first
+  `event_within` calls open it, `idle` while the head has not come:
+
+  ```hale,fragment
+  let up = std::http::SseReader { req: ask, timeout_ms: 0, deferred: true };
+  while !self.cancelled {
+      let mut idle = false;
+      let e = up.event_within(250) or {
+          idle = err.kind == "idle";
+          if !idle { break; }
+          std::http::SseEvent { data: "" }
+      };
+      if idle {
+          self.serve_control();
+      } else {
+          w.event(e) or { break; };
+      }
+  }
+  ```
+
+  **[convention]**
 
 ---
+
+### C11. A default reads its own fields and constants, nothing of the caller
+
+A default is evaluated where the literal or call that leaves it is
+written, and the check refuses one that reads that scope. Build a field's
+or a parameter's default of literals, constants, free fns, types and
+variants. A locus param's default may also read earlier params through
+`self.<param>`. **[enforced]**
+
+```hale
+const LIMIT: Int = 5;
+type Page { size: Int = LIMIT; from: Int = 0; }
+fn fetch(p: Page = Page { }) -> Int { return p.size + p.from; }
+fn main() { println(fetch()); }
+```
+
+```hale,counter
+type Page { size: Int = limit; }   // refused: `limit` is the caller's
+fn main() { let limit = 9; let p = Page { }; }
+```
+
+**Why:** a default that reads a caller's local means something different
+at every literal. It binds the declaration to names its callers happen to
+use, and no codec can build it, because the decoder has no caller. Pass
+what varies as an argument or a field instead. A caller binding with the
+name of a constant a default reads (`let LIMIT = 9` before `Page { }`) is
+refused at that literal for the same reason: rename it, or write the
+field.
+
+---
+
+### C12. Log records through `std::log`, never free text
+
+A running part's log is read by the platform as well as by people, so
+every line it writes is a record: a time, a level, the logger's path,
+a message and named fields. Log through a `std::log::Logger` and let a
+sink write them (logfmt by default, `HALE_LOG_FORMAT=json` for one JSON
+object a line), with the details in fields, not spliced into the
+message:
+
+```hale
+fn main() {
+    std::log::StdoutSink { };
+    let log = std::log::Logger { name: "orders" };
+    log.warn_kv("retrying", std::log::kv("order", "o-17") + " " + std::log::kv("attempt", "2"));
+}
+```
+
+A bare `println` in a served or attached program is free text the
+collector cannot parse; it is the standard-practices pack's first
+clause (`standard/logs-are-structured`, GH #1591), which the Board
+holds in review until the compiler can check it. **[convention]**
+
+---
+
+### C13. Hold the metrics scrape and the event export as params of main
+
+A program's metrics are read by the platform, which scrapes one
+endpoint. Hold it as a param of the main locus, place it, and keep the
+registries where the work is:
+
+```hale
+main locus App {
+    params {
+        reg: std::metrics::Registry = std::metrics::Registry { namespace: "orders" };
+        metrics: std::observe::Scrape = std::observe::Scrape { port: 9100 };
+    }
+    placement { metrics: pinned; }
+}
+
+fn main() { App { }; }
+```
+
+Every live `Registry` is on the page, with the runtime's own series,
+and the endpoint is in the topology artifact for the deployment to
+annotate. A `std::http::Server` hand-wired to a `std::metrics::Endpoint`
+serves one registry, none of the runtime's series, and a port nothing
+outside the source knows about; keep it for a second page you mean to
+have. Place the scrape `pinned`, so a busy pool never delays a scrape
+and a scrape never delays the pool. The same holds for the runtime's
+lifecycle events: hold a `std::observe::Otlp` param, placed `pinned`,
+and let the OTLP environment name the collector, rather than logging
+births and failures by hand. **[convention]**
+
+### C14. Hand a writer one owner's records per call
+
+A method that hands a record to a callee which writes through it hands
+it the arena the record's owner allocates in: the locus's own arena for
+a record a field of `self` holds, its caller's for a record parameter.
+One call has one such arena, so a call that hands a writer records of
+both owners is refused. That covers two arguments, or one carrier that
+may be either:
+
+```hale
+type Bag { b: Bytes = b""; }
+
+locus Sink {
+    params { held: Bag = Bag { }; }
+    fn put_two(a: Bag, b: Bag, p: Bytes) { a.b = p; b.b = p; }
+    fn refill(x: Bag, p: Bytes) {
+        let mine = Bag { b: x.b };
+        self.put_two(self.held, mine, p);
+    }
+}
+
+fn main() { let s = Sink { }; }
+```
+
+- **Copy one side into a local record first.** `self.put_two(self.held,
+  x, p)` and `self.put(if c { self.held } else { x }, p)` are refused,
+  and the diagnostic names both owners. Build a local from the
+  parameter's fields (`let mine = Bag { b: x.b };`) and hand that. Or
+  write the held record through `self` (`self.held.b = p`). **[error]**
+- **One owner is fine through any carrier.** `self.put({ x }, p)` and
+  `put_free(if c { self.held } else { self.outer.bag }, p)` each hand one
+  owner's storage, and each callee's writes land in that owner's arena.
+- **A held record handed to a writer per message grows the locus.**
+  The write is a clone into the locus's arena, and the value it replaces
+  is not recycled, so `self.put(self.held, p)` in a handler or a `run()`
+  loop keeps every value until the locus dissolves; the survey reports
+  it at the call. Write the held record through `self` (`self.held.b =
+  p`), a store that recycles what it replaces, or hand the writer a
+  record the iteration builds. **[warning]**
 
 ## 4. Speed rules
 
@@ -1029,12 +2427,16 @@ For genuinely hot paths, the idioms below are the difference
 between flat RSS at 100k msg/s and a daemon that dies nightly.
 Each is production-derived. Certify the path when done — S10.
 
+Two rules are the exception, and they apply to **every** path: S15 and
+S16. Their cost is memory that grows with the square of a text's size,
+so a cold path that handles one large body is enough to exhaust a host.
+
 ### S1. Reuse buffers via params fields
 
 The single highest-value idiom. A locus that processes frames
 holds its buffers as fields and reuses them every frame:
 
-```hale
+```hale,fragment
 locus WsConn {
     params {
         rx_buf: std::bytes::BytesBuilder = ...;   // frame reassembly
@@ -1071,9 +2473,11 @@ C1's deferred-clear discipline makes them safe across frames.
 
 In-place scalar mutation (`self.state.px = v`) is
 allocation-free. Whole-struct replace (`self.state = State{...}`)
-is *correct* — the struct bytes memcpy in place and replaced
-String clones retire (v0.11.3) — but each store still pays an
-anchor-clone + retire per String field. On a certified-hot path
+is *correct* — the struct bytes memcpy in place and the replaced
+value's String clones, Bytes and nested blocks retire — but each
+store still pays an anchor-clone + retire per String field and per
+nested block, and a walk of the old and new values when the struct
+nests one. On a certified-hot path
 prefer in-place writes for the fields that changed; keep the
 replace when most fields genuinely change (construction-position
 init is legitimate now that retirement reclaims it).
@@ -1088,10 +2492,12 @@ per-frame path entirely — the `pond` client does this.
 
 `self.f = <String/Bytes>` reuses the existing buffer when the new
 value fits. Bounded-variance fields (timestamps, fixed headers,
-checksums) hit the memcpy path forever. Grow-paths clone (the
-abandoned String buffer retires; Bytes doesn't yet — §7), and
-oscillating lengths degrade capacity — genuinely variable-length
-hot fields belong in a reused `BytesBuilder` + view instead.
+checksums) hit the memcpy path forever. Any other length clones
+and retires the abandoned buffer, String or Bytes, for the next
+store to reuse (a String field's blocks come in size classes, so
+its memory stays bounded by its largest value) — but each such
+store still pays the clone, so genuinely variable-length hot
+fields belong in a reused `BytesBuilder` + view instead.
 **[convention]**
 
 ### S6. Pre-render once, fan out many
@@ -1123,7 +2529,12 @@ code does not need to be monolithic code. **[convention]**
 
 Transitively pointer-free payload types skip the serialize/
 deserialize wire path entirely on cross-thread delivery — prefer
-scalar payloads for high-rate topics. For high-rate consumers,
+scalar payloads for high-rate topics. A `where zero_copy` binding
+holds its payload to that shape at check: scalar fields, nested flat
+structs, and fixed arrays of `Int` / `Float` / `Bool` / `Decimal` /
+`Duration`, which are laid out inline; an array of structs or of
+`Time`, a slice, a `String` or `Bytes` is refused ("payload type …
+is not flat-shapeable"). For high-rate consumers,
 a `Drain<T>` handler runs once per queue drain with a zero-copy
 `for` over the batch instead of once per message. **[convention]**
 
@@ -1131,7 +2542,7 @@ a `Drain<T>` handler runs once per queue drain with a zero-copy
 
 When a hot path is clean, pin it:
 
-```hale
+```hale,fragment
 @hot @budget(alloc_per_call = 0) fn on_frame(m: Frame) { ... }
 ```
 
@@ -1158,7 +2569,7 @@ A hot path that looks something up by string key in another locus
 (a metrics counter, a symbol table) resolves the handle **once at
 boot** and stores it as a field:
 
-```hale
+```hale,fragment
 params { c_ticks: metrics::Counter; }      // resolved in main(), threaded in
 fn dispatch(m: Msg) { self.c_ticks.inc(); }
 ```
@@ -1175,6 +2586,14 @@ metrics code; not Hale-specific.) **[convention]**
   short-circuit every clone.
 - The metrics RMW shape (`e = store.get(k); store.set(E { key:
   e.key, ... })`) — same-arena skips make it zero-alloc.
+- Writing into a value read from a map and setting it back (`let
+  mut e = m.get(k) or E { key: k }; e.inner.n = n; m.set(e);`) —
+  the write stays in the cell's block, uncopied, when the set
+  follows on every path with no read of the map between and `e` is
+  done with at the set. Break any of those and the written part is
+  copied at its first write (a value you read is yours: a write into
+  it never changes the cell); `hale check` names each such copy and
+  why (spec/forms.md § Reading a cell).
 - Fresh literals in `return` position (sret routes them straight
   into the caller's arena). Returning via a `let` binding first
   forfeits that routing — inline the literal on hot paths.
@@ -1195,6 +2614,287 @@ is regression-tested. **[convention]**
 
 ---
 
+### S13. Compose with chains, not hand-rolled loops
+
+```hale,fragment
+// idiomatic
+let n = self.users.filter(it.active).count();
+self.users.filter(it.active).into(self.actives);
+let total = self.users.map(it.age).sum();
+let oldest = self.users.max(it.age) or raise;
+self.users.filter(it.active).each { self.greet(it); }
+let page = self.users.skip(20).take(10).count();
+self.users.filter(it.active).sort_into(self.ranked, older_first);
+self.orders.group_count_into(self.by_desk, it.desk);
+
+// not this
+let mut i = 0;
+let mut n = 0;
+while i < self.users.len() {
+    let u = self.users.get(i) or { break; };
+    if u.active { n = n + 1; }
+    i = i + 1;
+}
+```
+
+A chain is not a value being built — it is rewritten to exactly the
+loop on the right, so the two have identical cost. Prefer the chain
+because it is shorter to read, and because stages fuse: two `filter`s
+are one pass, where the hand-rolled version invites an intermediate.
+
+A chain runs over a `@form(vec)` source directly (`self.users`), and
+over a `@form(hashmap)` source anchored on `.entries`
+(`self.book.entries.filter(...).count()`) — the same pseudo-field a
+`for e in m.entries` loop iterates, walking the hashmap's occupied
+slots. `.items` is the explicit vec anchor. The element `it` is the
+stored value in both.
+
+Three properties make chains safe on a hot path, and they are worth
+knowing rather than assuming:
+
+- **Zero allocation.** A chain is legal under
+  `@budget(alloc_per_call = 0)` and `@hot`. Nothing is materialized
+  until a terminal that says so (`into`).
+- **Eager.** A predicate's effects are attributed to the predicate's
+  own line, not the terminal's. There is no deferred execution to
+  mislead a witness path.
+- **No lambdas.** `it` is bound by the rewrite; the predicate is
+  syntax, not a value. Nothing captures, so nothing escapes.
+
+Whole-set operations (`sort_into`, `reverse_into`,
+`group_count_into`) cannot fuse — they need every element before
+producing any — so they materialize into caller storage: the chain
+fills (or bumps) a collection you declared, then reorders it in
+place. That cost is visible in the budget, which is the point.
+Positional selection (`take(n)` / `skip(n)`) and the element's
+ordinal (`enumerate()`, binding `idx`) DO fuse — they are counters
+on the one loop, not materializations.
+
+### S14. Let a seam split a producer's set
+
+The shape is 2.10's; this is what it costs on a hot path.
+
+```hale
+type A { n: Int; }
+type B { s: String; }
+type In = A | B;
+locus Parse { fn parse(x: Int) -> In { if x > 0 { return A { n: x }; } return B { s: "neg" }; } }
+locus Handle {
+    fn a(v: A) -> Int { return v.n * 2; }
+    fn b(v: B) -> Int { return len(v.s); }
+}
+locus Front {
+    params { p: Parse = Parse { }; h: Handle = Handle { }; }
+    // idiomatic: the seam writes the dispatch
+    seam go(x: Int) -> Int {
+        x
+            -> self.p.parse
+            -> self.h;
+    }
+    // not this: the same chain written by hand
+    fn go_by_hand(x: Int) -> Int {
+        return match self.p.parse(x) { A(v) -> self.h.a(v), B(v) -> self.h.b(v), };
+    }
+}
+```
+
+The two compute the same thing, and only the seam is free of the set. A
+method's set result is built in its scratch and copied whole into its
+caller's arena, and the caller's `match` reads the tag back from that
+copy. A seam that splits what a hop returns calls a clone of the hop
+that hands the set back in the seam's own frame, the member copied out
+as itself beside its tag; inlined into the seam, each of the producer's
+`return`s goes straight to its arm, with no tag read and no switch
+(`seam_fusion.rs` pins the optimized IR). A hop that hands the whole set
+on to a method taking the set (an encoder of the outbound set, say) is
+not split and is built as any set is.
+
+### S15. Grow a long text in one place, and hand it on after the loop
+
+This rule applies on every path, hot or not. An appending assignment
+(`out = out + chunk`, `out += chunk`, `out = f"{out}…"`) on a local
+declared `let mut`, or on a `String` field of `self`, appends into a
+buffer that place owns and grows geometrically, so building `n` bytes
+costs O(n) (spec/stdlib.md § "Building a String"). It stays linear only
+while nothing else holds the text: a read of the local that may keep
+the value (the local passed to a call, bound, stored or returned) gives
+the buffer up, and the next append copies the whole text first. So read
+the growing text in the loop only as an operand of `+` or of a
+comparison, in a slice, or as an argument of a `std::` reader that
+returns a number or a `Bool` (`len`, `std::str::contains`, `index_of`,
+`starts_with`), and hand it on after the loop:
+
+```hale
+fn page(n: Int) -> String {
+    let mut out = "[";
+    let mut i = 0;
+    while i < n {
+        if i > 0 { out += ", "; }
+        out = out + "{\"id\": " + to_string(i) + "}";
+        i = i + 1;
+    }
+    return out + "]";
+}
+
+fn main() { println(page(3)); }
+```
+
+Two shapes are still quadratic, and the hot-path lint reports both at
+the append: a loop that appends to a local and also hands it to a call
+(`out += row; log(out);`), and an append to any other place
+(`rec.body = rec.body + row`), which builds a fresh String the size of
+the whole each time. For those, and for a buffer that outlives one
+call, append into a `std::bytes::BytesBuilder`: it grows by doubling
+and holds the text once, plus slack:
+
+```hale
+locus JsonList {
+    params {
+        buf: std::bytes::BytesBuilder = std::bytes::BytesBuilder { initial_cap: 4096 };
+        n: Int = 0;
+    }
+    fn add(entry: String) {
+        if self.n > 0 { self.buf.append_str(", "); }
+        self.buf.append_str(entry);
+        self.n = self.n + 1;
+    }
+    fn text() -> String {
+        let b = self.buf.snapshot() or b"";
+        return std::str::from_bytes(b);
+    }
+}
+
+fn main() {
+    let rows = JsonList { };
+    rows.add("{\"id\": 0}");
+    println("[" + rows.text() + "]");
+}
+```
+
+Until GH #1947 every `+` made a new String and the frame's arena kept
+each one until the method returned, so a loop of appends held every
+prefix it made: a 350 KB text built in 8000 appends peaked at 4.5 GB.
+It now peaks at 4 MB. A chain of `+` (`a + b + c`) is one allocation.
+`std::str::join` joins a `@form(vec)` of Strings in one allocation.
+**[convention]**
+
+### S16. Read a long text by position, never by slicing off the rest
+
+This rule also applies on every path. `rest = rest[(nl + 1)..]`
+copies the remainder for each line, and each copy stays in scratch until
+the method returns: the square an append that copies makes (S15).
+
+To take a text apart by a separator, by line or by whitespace, loop over
+a text source (spec/semantics.md § Text sources). It is the walk by
+position below, already written: one view, one pass, a copy of each part
+and nothing else.
+
+```hale
+fn count_rows(all: String) -> Int {
+    let mut rows = 0;
+    for line in std::str::lines(all) {
+        if len(line) > 0 { rows = rows + 1; }
+    }
+    return rows;
+}
+
+fn main() { println(count_rows("a\nb\n\nc")); }
+```
+
+`std::str::split(s, sep)` keeps empty parts, and `std::str::words(s)`
+never yields one. **[convention]**
+
+For any other scan, walk the text by position. `std::str::bytes_view`
+measures it once, `byte_at` reads a byte against that length, and
+`std::str::slice(v, start, end)` copies only the part:
+
+```hale
+fn line_end(v: std::str::ByteView, start: Int) -> Int {
+    let mut i = start;
+    while i < v.n {
+        if std::str::byte_at(v, i) == 10 { return i; }
+        i = i + 1;
+    }
+    return v.n;
+}
+
+fn count_rows(all: String) -> Int {
+    let v = std::str::bytes_view(all);
+    let mut rows = 0;
+    let mut start = 0;
+    while start < v.n {
+        let nl = line_end(v, start);
+        let line = std::str::slice(v, start, nl);
+        start = nl + 1;
+        if len(line) > 0 { rows = rows + 1; }
+    }
+    return rows;
+}
+
+fn main() { println(count_rows("a\nb\n\nc")); }
+```
+
+Measured over 1 MB in 2 000 lines: slicing off the rest grew the peak
+by 984 MB, and reading by position by under 1 MB, in under a
+millisecond. To find the next line, or any separator, search the view:
+`std::str::find(v, "\n", start)` answers the index into the text, at the
+cost of the distance to the hit. `std::str::index_of_from(s, "\n",
+start)` measures the whole String on every call, so a line-at-a-time
+scan with it is quadratic in time: 16 MB in 32 000 lines took 4.7 s,
+against under a millisecond with `find`. **[convention]**
+
+Walk code points by position too: `std::str::view_cp_at(v, i)` and
+`view_cp_size(v, i)` read a character against the view's `n`, where the
+String forms `cp_at` / `cp_size` look for the String's end before every
+read, so a walk with them is quadratic (1 MB of text: 2.4 s, against
+0.5 ms over the view). **[convention]**
+
+### S17. Hash a stream as it passes, never the collected whole
+
+`std::crypto::sha256(b)` needs all of `b` in memory, so hashing a
+download or a file that way holds the whole input. Feed a
+`std::crypto::Sha256` the pieces as they pass instead: `update(piece)`
+absorbs into a fixed 112-byte context, and `finish()` answers the same
+32 bytes `sha256` would of the pieces joined. A file on disk is one call,
+`std::crypto::sha256_file(path)`, which reads it 1 MiB at a time. Make
+each piece inside a method call, as `absorb` does below: a piece built in
+the loop body of `run()` itself stays in the locus's region until the
+locus dissolves, while a method's scratch goes when it returns.
+
+```hale
+locus Verifier {
+    params {
+        path: String = "";
+    }
+    fn absorb(h: std::crypto::Sha256, buf: std::bytes::BytesBuilder) {
+        let piece = buf.snapshot() or b"";
+        h.update(piece);
+    }
+    run() {
+        let f = std::io::file::open(self.path, "r") or { return; };
+        let buf = std::bytes::BytesBuilder { initial_cap: 1048576 };
+        let h = std::crypto::Sha256 { };
+        while true {
+            buf.clear();
+            if std::io::tcp::recv_into(f.fd, buf, 1048576) <= 0 { break; }
+            self.absorb(h, buf);
+        }
+        println(std::hex::encode(h.finish()));
+    }
+}
+
+fn main() { let v = Verifier { path: std::env::arg(1) }; }
+```
+
+Measured over a 10 GiB file, as peak resident set: `sha256_file` 5.4 MB
+and this loop 6.7 MB, against 4.7 MB for a program that hashes nothing;
+the same loop with the piece made in `run()`'s own body grew by the
+input (1 GiB held 1 GB). Both ran as fast as `sha256sum` (4.7 to 4.9 s
+against 4.9 s, on a CPU with the SHA extensions). `hale verify` passes
+the loop above with no `@unbounded`. **[convention]**
+
+---
+
 ## 5. The enforcement ladder
 
 The compiler backs this guide in tiers. Everything default is
@@ -1204,14 +2904,78 @@ certify a path — plus one tier you get for free because your
 
 | Tier | Check | Status |
 |---|---|---|
-| **error** (default) | blocking `run()` on a cooperative *subscriber* (dead receiver); unowned subscriber in a handler; non-exhaustive / type-mismatched match; `@form` cell constraints | build fails |
-| **warn** (default) | unbounded-alloc survey (self-escaping allocs in unbounded contexts; retirement-aware since v0.11.3); subscription nothing publishes to; locus/builder in a loop **or bus handler**; allocating recv in a loop; blocking call on a cooperative pool (interprocedural); accept-without-release on a daemon | advisory |
-| **@hot** (opt-in) | all of the above as errors within the fn; `snapshot()`/`finish()` in a loop; whole-struct self-field replace | errors in certified fns |
+| **error** (default) | blocking `run()` on a cooperative *subscriber* (dead receiver); unowned subscriber in a handler; non-exhaustive / type-mismatched match, a set's included (2.9); a seam's coverage, failure placement and one-tower rules (2.10); `@form` cell constraints; the unit laws, and a narrowing with no policy (C8); a `bounded`'s `len`, its return by value and an element stored through a parameter's place (C9); a default that reads the caller's scope (C11); a writer handed a held record and a parameter in one call (C14) | build fails |
+| **warn** (default) | unbounded-alloc survey (self-escaping allocs in unbounded contexts; retirement-aware since v0.11.3); subscription nothing publishes to; blocking call on a cooperative pool (interprocedural); accept-without-release on a daemon | advisory |
+| **hot-path** (opt-in) | locus/builder in a loop **or bus handler**; a locus factory's result bound there; allocating recv in a loop — `hale check --warn-hot-path`, and every `hale verify` (GH #1948: off by default, so a first program's ordinary loop is not reported) | advisory |
+| **string-match** (opt-in) | three or more `if` tests in a row comparing one String with literals, which a `match` (with `\|` alternatives) says once — `--warn-string-match` on `hale check` or `hale verify` (off by default for both) | warnings |
+| **@hot** (opt-in) | the hot-path findings as errors within the fn; `snapshot()`/`finish()` in a loop; whole-struct self-field replace | errors in certified fns |
 | **@budget** (opt-in) | `alloc_per_call = N` counted transitively; `N=0` zero-alloc certificate | build fails on violation |
-| **@effects** (opt-in) | `@effects(none: {syscall, block, time, entropy, env, ffi, publish, spawn, recursion})` / `@effects(publish: {T})`, and the `@no_*` / `@deterministic` sugar — checked transitively; diagnostics carry the call chain to the offending leaf | build fails on violation |
+| **@effects** (opt-in) | `@effects(none: {syscall, block, time, entropy, env, ffi, publish, spawn, recursion, stdio})` / `@effects(publish: {T})`, and the `@no_*` / `@deterministic` sugar — checked transitively; diagnostics carry the call chain to the offending leaf | build fails on violation |
+| **@sealed** (opt-in) | a sealed locus's `params` are reachable only from inside its own methods — reads and writes both. The tier that makes state confinement structural; loci are otherwise not field-encapsulated. `hale check --sealable` reports what taking it would cost | build fails on violation |
 | **placement-implied** (automatic) | a handler on a `cooperative(pool = X) where async_io` locus that reaches a blocking call — the placement *is* the assertion, so no annotation is needed; writing `@no_block` upgrades it to an enforced error | advisory |
 | **fmt** (CI gate) | `hale fmt --check` — canonical mechanical form (§2, "Canonical form"); exit 1 lists offenders | gate in CI; `hale fmt` fixes |
 | escape hatches | `@unbounded` (fn or lifecycle hook) acknowledges intentional accumulation; `--allow-unowned-subscriber`; `--no-warn-unbounded-alloc` | |
+| advisory tools | `hale check --sealable` (which loci could seal today); `hale check --flows` (which `release` clause makes each type a flow); `hale check --strict-secret` (the fail-closed `@secret` walk — loud by design, because one body's reasoning is not a containment proof); `hale check --units` (every narrowing by site, with its factor and the policy that discharged it and where that policy came from, and each quantity's headroom — record it and review its diff) | opt-in reports |
+
+### Where law lives
+
+The tiers above certify a *function*. Claims certify a *system*, and
+the only real style question is which closed world owns each
+sentence.
+
+Two claim verbs quantify over the whole closed world rather than over
+a path, which makes them the right shape for a baseline a team adopts
+once: `require sealed(all G)` (every locus in the group keeps its
+state to itself) and `require attributed(all C)` (every fn that
+directly performs built-in class `C` names a user-declared purpose).
+Both cover code nobody has written yet, where a group-scoped claim
+does not. Prefer them for policy; keep `forbid reaches` for the
+specific edges a design forbids.
+
+The built-in group `program` (every locus and free fn of the
+entrypoint's own seed) gives `forbid reaches` the same reach: a law
+over `program` covers code nobody has written yet, and a policy seed
+can state it without asking an adopter for vocabulary. The one every
+served or attached program should adopt says it writes to the terminal
+only through its logger:
+
+```hale,fragment
+constitution Logs {
+    logs_structured: forbid reaches(program, effects(stdio)) avoiding std::log::*;
+}
+```
+
+So log through `std::log`, never `println`, outside a CLI's own
+output: `stdio` is the class of a write to standard output or standard
+error, and `std::log` is the gate, so a bare print anywhere in the
+program is the witness. The stdlib ships it as `std::law::Standard`, so
+adopt that rather than restating it, in the source, in an environment,
+or from outside with `hale check --adopt std::law::Standard`.
+
+- **In the `main locus`** — law about this application. A claim is
+  evaluated in a closed world, so it belongs where the world closes.
+  Name it for the requirement (`orders_pass_risk`), never for the
+  mechanism (`no_call_from_a_to_b`): the name is what a reviewer
+  reads in a diff when someone weakens it.
+- **In a `constitution`** — the same sentence needed by several
+  entrypoints. Authorship moves; evaluation does not. Each adopting
+  main still proves it in its own world, so `adopt Core;` is not a
+  shortcut around closure. Composition is union-only: a stricter rule
+  is a second clause, never a replacement, so a derived constitution
+  can only add law.
+- **In a library's `claims { }`** — obligations about the surface the
+  library exports, re-evaluated in every importer.
+- **In a fleet locus** — law no single binary can state, because it is
+  about the arrangement. `count publishers == 1` inside one program
+  is a different sentence from "one deployed publisher"; write the
+  second where instances exist.
+
+Two habits worth keeping. Declare the vocabulary a claim quantifies
+over — an undeclared group is an error, and a group that is
+legitimately empty says so with `may_be_empty` rather than being
+allowed to hold vacuously. And read `uncertified` as work to do, not
+as a pass: it means the model has a hole where the claim needed to
+look.
 
 Resource budgets (`--dump-resource-budget`,
 `--check-resource-budget <toml>`, `--warn-resource-leak`) gate
@@ -1239,12 +3003,23 @@ thread / pool / subject / fd counts in CI — see
   it dissolves when the handler returns and can never fire.
   Compiler error; `accept` it instead. (In `run()` is fine.)
 - **Churning heap state directly in a `run()` loop** — a run loop
-  is one never-ending activation; nothing reclaims. Route
-  per-iteration work through a method.
+  is one never-ending activation: an iteration's own values are
+  reclaimed when it ends, but a heap value carried in a binding
+  from before the loop, or a field of `self` replaced each time,
+  is not. Route that work through a method.
 - **Deep `} else { if` ladders** — `else if` and `match` are
   first-class; String-match the command routers.
-- **Floating quantities** — every named quantity has one locus
+- **Floating state** — every named piece of state has one locus
   owner. State that "lives between loci" is a modeling error.
+- **Handing a String to a call in the loop that appends to it, or
+  slicing off the rest of one** — memory quadratic in the text, on
+  every path (S15, S16).
+- **A hand-written `match` forwarding a set's members to another
+  locus's methods** — a seam checks the coverage both ways (2.10).
+- **A sentinel for "absent" on the wire** (`""`, `-1`) — declare an
+  optional field, `x?: T` (2.11).
+- **JSON built by hand for a type the codec carries** — call
+  `T::api_encode` (2.11).
 
 ---
 
@@ -1256,9 +3031,14 @@ you should stop wanting (the design says no, and names the shape
 to use instead), gaps you can expect to close (write the
 workaround knowing it's temporary), and sharp edges you step
 around (current limitations, no promise either way). Current as
-of v0.11.3 (2026-07-17); shipped-and-gone entries are removed on
-shipping — keyed String routing, match-as-expression, and
-whole-struct replace reclamation all lived here once.
+of v0.25.0 (2026-10-18); shipped-and-gone entries are removed on
+shipping — keyed String routing, match-as-expression, whole-struct
+replace reclamation and its nested-compound fields, `err` in an `or
+fail` payload, `Duration`
+arithmetic, `return` in a lifecycle body, inline fixed-array
+payload fields, qualified `@form` cell types, an `Int` returned
+from a `-> Float` fn and an `Int` into a `Float` let or field all
+lived here once.
 
 ### Deliberate absences — the design says no
 
@@ -1270,66 +3050,80 @@ absent thing means fighting the design, not waiting on it.
   `bounded[T; N]` with the facade shape (2.5). A builtin generic
   container would be a second primitive; the locus axiom says
   there is one.
-- **No stdlib `Option<T>`.** The mechanism isn't missing —
-  generic enums work, and `type Option<T> = enum { Some(T),
-  None };` compiles, constructs, and matches today. What's
-  deliberate is the *idiom*: the blessed "couldn't compute"
-  shapes are a sentinel + sibling predicate, or `fallible(E)`
-  when diagnostic context matters (free fns, stdlib wrappers,
-  and user-declared `fn` members all support it). An
-  Option-threading style imports another language's error
-  culture; the two-channel design is the native one.
+- **No stdlib `Option<T>`.** Two separate reasons, previously
+  conflated here. The *idiom* is deliberate: the blessed
+  "couldn't compute" shapes are a sentinel + sibling predicate,
+  or `fallible(E)` when diagnostic context matters (free fns,
+  stdlib wrappers, and user-declared `fn` members all support
+  it). An Option-threading style imports another language's
+  error culture; the two-channel design is the native one.
+
+  The *mechanism*, however, IS missing, and this section
+  previously claimed otherwise. A generic payload enum
+  declares and compiles, but does not construct:
+  `type Opt<T> = enum { Some(T), None };` builds, and then
+  `Opt::Some(1)` fails with "path call `Opt::Some` in
+  expression position". Non-generic payload enums construct
+  and match normally — genericity is the whole difference, and
+  it is the same generic-instantiation gap behind
+  `Vec<User>`. So `Option<T>` is not merely unblessed; it is
+  not currently expressible.
+
+  At an API boundary, absence is an **optional field**: `x?: T`, the
+  field `x` beside a `has_x: Bool` the mark declares, which the codec
+  reads as an optional key (2.11). There is no general `T?` (F.52):
+  optionality is a record field's, never a type's.
 - **Fn-pointer callbacks don't capture state.** Loci are the
   language's closures — state lives in a locus with its own
   `self`, or routes through bus subjects. A capturing lambda
   would be an anonymous locus without lifecycle or contracts;
   name it instead.
+- **A locus is never a `@form` cell.** Cells are data a form
+  copies, recycles and frees; a locus has a lifecycle that would be
+  orphaned by it. The compiler says so: "cell type cannot be a
+  locus. Cells are data; loci are managed entities … Route locus
+  membership through `accept(c: Worker)` instead". Accept the
+  children, and keep a `@form(hashmap)` of their keys beside them if
+  you need lookup by name.
 
 ### Open gaps — expect these to close
 
 Write the workaround knowing it's a placeholder.
 
-- **Bytes / nested-compound fields of a replaced struct don't
-  retire** (String leaves do, since v0.11.3). Until then:
-  genuinely-churning Bytes fields in a reused `BytesBuilder`;
-  nested compound fields in their own locus or flattened.
-- **Synced (cross-pool) `@form` maps don't retire** replaced
-  cells (needs an epoch scheme). Churned shared maps on hot
-  paths stay single-pool for now.
 - **Dynamic per-instance bus subjects** (the conversation-per-
   topic shape). Keyed routing covers the *bounded/known* key-set
   case — including String keys — but an unbounded,
   runtime-created subject set still has no shape.
-- **TLS has no async_io integration** — its recv blocks the
-  thread, not the coro. Keep TLS off async_io pools (C3) until
-  non-blocking TLS reads land.
-- **`or fail E { ... }` payloads can't reference `err`.** Wrap
-  the fallible call in a helper that catches-and-rebuilds the
-  error (the `pond` subprocess wrapper is the reference).
-- **Duration arithmetic in expression position** is limited —
-  hold clock readings as Int ns from the start (`monotonic_ns`),
-  which is also the fast path (no ASCII round-trip).
+- **A connect deadline does not cover the name lookup.** A
+  non-numeric host is resolved with `getaddrinfo(3)` first, for as
+  long as the resolver takes. On a `where async_io` pool only the
+  dialling coroutine waits for it; anywhere else the thread does.
+  Where the bound matters, dial an address, or resolve once and
+  keep it (C3).
 
 ### Sharp edges — current limitations, step around them
 
 Implementation constraints, not positions; no promise attached.
-One is soundness-adjacent and worth knowing cold.
+One of them passes `hale check` and fails only at `hale build`: know
+it cold.
 
-- **Fixed-array struct fields are out-of-line pointers, and
-  typecheck accepts them in zero-copy SHM payloads** — where
-  they dangle cross-process. This is the sharpest edge in the
-  list: the compiler does not stop you. SHM payloads need scalar
-  fields (the 512-hand-spelled-fields workaround in `bench`
-  marks the pain; a flattening form is future work).
-- **`@form` cell types can't be loci or qualified paths** — keep
-  cell structs in-seed (C7).
-- **Lifecycle bodies reject `return`** — factor short-circuit
-  logic into a free helper. Related paper cuts: `-> ()` on a
-  non-fallible method fails codegen (omit the return type);
-  empty `if` bodies parse-fail (add a comment or invert the
-  condition).
-- **No char-level `s[i]`** — use `s[i..i+1]` slices or
-  `std::str::index_of`.
+- **No char-level `s[i]`, and no `for c in s`.** `hale check`
+  refuses both on a `String` (GH #1995; until then the check passed
+  them and the build failed with "indexing a non-array value").
+  Use `s[i..i + 1]` slices, a view's `std::str::byte_at(v, i)`,
+  `std::str::index_of`, or the UTF-8 accessors `std::str::cp_at` /
+  `cp_size` / `cp_count` when you need code points rather than
+  bytes; to take a text apart, loop over `std::str::split`,
+  `lines` or `words` (S16). There is still no `Char` type; `cp_at`
+  yields the code point as an `Int`.
+- **Write the stdlib's time types bare: `Time` and `Duration`, not
+  `std::time::Time` or `std::time::Duration`.** The qualified
+  spelling typechecks as a field, a `@form` cell type or a fn
+  parameter and fails at build ("qualified type
+  `std::time::Duration` not in stdlib path-renames table"). A
+  qualified `let` annotation builds, but the binding is not the
+  quantity (`d / 1ms` is refused as "`Duration` is not an `Int`"), so
+  write it bare there too.
 
 If the catalog seems to be missing a pattern, log a friction
 entry with the smallest reproducible example — the catalog grows
@@ -1417,30 +3211,146 @@ simplifies tooling.
 - Line comment: `// ...` to end of line.
 - Block comment: `/* ... */`. Block comments do not nest in v0.
 - Doc comment: `///` lines directly above a declaration attach to
-  it (decorator lines like `@hot` may sit between). Rendered by
-  `hale doc` into the seed's API reference (spec/testing.md).
-  Tooling recovers doc text positionally from the source — the
-  lexer itself skips all comments. `/** */` stays reserved for a
-  future block form; `hale doc` v1 reads `///` only.
+  it. `/** */` stays reserved for a future block form. § Doc comments
+  below has the rules.
+
+### Doc comments
+
+GH #1674. A **doc comment** is the run of lines between two tokens
+that each begin, after indentation, with `///` (and not `////`, which
+is an ordinary comment). Its **text** is those lines, each with the
+`///` and one space after it removed, joined by a line feed, with
+leading and trailing blank lines dropped. Blank lines and ordinary
+comments may sit among the doc lines and after them; they are not
+part of the text.
+
+The lexer skips a doc comment like any comment: it is never a token,
+so it changes nothing the grammar reads. The parser attaches it, by
+position, to the declaration it stands in the head of: before the
+declaration's name, after the `;`, `,`, `{` or `}` that ends what
+comes before. Annotations, modifiers and keywords in that head do
+not separate a doc from its declaration, so a doc may stand above
+`@rpc(requires: [clerk])` or between it and `fn`. The declarations a
+doc comment documents:
+
+- a `type`, each field of a record and each variant of an enum (an
+  error class's variant among them);
+- a `fn`, free or a locus member (an rpc handler among them), and
+  each of its parameters;
+- a `locus` and each of its params;
+- an `api` surface and each `rpc` row of it;
+- a `const`, an `interface` and each of its methods, a `topic`, a
+  `role` and a `principal`;
+- a `group`, a `constitution` and each of its claims, and each claim
+  of a `claims { }` block: what a group means, what a constitution
+  promises, a claim's sentence of intent (GH #2231). The text is no
+  part of the law: a constitution's identity digests its clauses'
+  forms, never their docs.
+
+A doc comment anywhere else documents nothing: before a statement,
+a lifecycle hook, a block, an `import`, or at the end of a file. So
+does a `///` after code on its own line, which would otherwise read
+as documenting the code before it. Such a comment is a **warning**,
+never an error: "this doc comment documents nothing: …" (or "this
+doc comment follows code on its line, …"), and the program means
+what it meant without it. A seed's own files are warned about; an
+imported seed's are its own check's.
+
+What reads the text: the documents a surface generates (spec/api.md §
+Documenting a surface), the editor's hover, and `hale doc`
+(spec/testing.md), which renders a seed's reference: its groups and
+constitutions among the declarations, each claim under its
+constitution or its main locus with its doc. The text is
+prose, never shape: no digest, shape hash or identity covers it.
 
 ## Identifiers
 
 - Match: `[a-zA-Z_][a-zA-Z0-9_]*`.
 - Case conventions are enforced by lints, not the lexer:
-  - `PascalCase` for type names, locus names, perspective names.
+  - `PascalCase` for type names, locus names, interface names.
   - `snake_case` for variables, fields, function names.
   - `SCREAMING_SNAKE_CASE` for constants.
-- Reserved words (see below) are not legal identifiers.
+- Hard keywords (see below) are not legal identifiers. Contextual
+  keywords are: each is a keyword only in the position that gives it
+  meaning, and an identifier everywhere else.
+
+There is **no escaped-identifier form**: a reserved word cannot be
+spelled as a name by quoting, prefixing or backslashing it. The only
+fix for a collision is a different name.
+
+A hard keyword written where a name belongs — a `params` field, a
+local, a `fn` / method / parameter, a struct field, a locus or type
+name — is a parse error reported **once, at the word**, naming the
+word and the declaration it was written in:
+
+```text
+work.hl:8:9: parse error: `while` is a reserved word and cannot name
+a params field; rename it (Hale has no escaped-identifier form —
+spec/tokens.md lists every reserved word)
+```
+
+The parser then resumes as if the declaration had been named, so the
+rest of the file still parses and the one error is not followed by the
+consequences of the abandoned declaration (a later `}` reported as a
+stray token, a literal of the type reported as a block, the same word
+reported again at every use site). Every use of the SAME word as a
+name after the first is part of that one mistake and is not reported
+again. This section is the canonical list the diagnostic points at.
 
 ## Reserved words (keywords)
 
-### Declaration keywords
+Hale has two kinds of keyword (decision F.43):
+
+- **Hard keywords** lex as their own tokens and are never names: the
+  declaration keywords and the statement / expression keywords.
+- **Contextual keywords** lex as identifiers and are recognized only
+  in the position that gives them meaning. Everywhere else they are
+  ordinary names: a field, a `params` field, a parameter, a local, an
+  enum variant, a struct-literal field, a member read, a `fn`. Every
+  family below other than the declaration and statement / expression
+  words is contextual, and each section says where its words are
+  keywords.
+
+The list is pinned: [`keywords.txt`](./keywords.txt) holds every hard
+and contextual keyword, a test holds it equal to the compiler's, and a
+change to it is a decision entry in `decisions.md` and a CHANGELOG
+fragment (STABILITY.md § Keywords).
+
+Two declarations of a contextual word stay refused, because the name
+would collide with the syntax the word introduces at the use site:
+
+- a **locus method** named like a lifecycle hook or the failure
+  handler (`fn run()`, `fn on_failure()` inside a locus) — that name
+  IS the hook:
+
+  ```text
+  work.hl:2:8: parse error: a locus method cannot be named `run`: that
+  name is the `run` lifecycle hook — declare the hook as `run() { … }`
+  (no `fn`), or rename the method. …
+  ```
+
+- a **free fn** named like a recovery statement (`fn restart(…)`) —
+  `restart(x);` at statement head is the recovery statement, so a call
+  to the fn could not be written as one. A locus method of the name is
+  reached through a receiver and stays legal.
+
+### Declaration keywords (hard)
 
 ```
-locus           perspective     type            const
-fn              import          export          module
-interface
+locus           type            const           fn
+import          interface
 ```
+
+`export` is no keyword (F.47): `@export` is an annotation, read as the
+identifier `export` after `@` like every other annotation name (§
+Annotation inventory), and `export` is free as a name elsewhere.
+
+`module` is not a keyword (F.57): the `module NAME { … }` declaration
+was removed, and `module` lexes as an ordinary identifier, so a local,
+a field, a parameter or a fn may be named `module`. A program that
+still writes `module NAME {` at top-level declaration position is
+refused there with one located error (a module is a directory,
+reached by `import`).
 
 `interface` (F.20) declares a structural interface — a named set
 of method signatures. Any locus whose method set is a superset
@@ -1452,21 +3362,35 @@ fn params, fn returns, locus param/field values, and
 arrays remain gated on the broader composite-construction
 coercion design (same gap as tuple-of-`LocusRef` escape).
 
-### Locus member keywords
+`perspective` is no keyword, and neither are `reperspective`,
+`serves`, `serialize_as` and `stable_when`: perspectives were
+removed (F.55), and each is an ordinary identifier. A program that
+still writes one of the removed forms — `perspective P { … }`, a
+`: serves P` clause, a `perspective(P)` type or `reperspective
+self.<field> as <Impl>;` — gets a located parse error naming the
+replacement: declare an `interface` and take it as a param, generic
+where the implementation's type matters.
+
+### Locus member keywords (contextual)
 
 ```
 params          contract        bus             capacity
 as_parent_for   indexed_by
 ```
 
-`capacity` introduces an F.22 `capacity { ... }` block carrying
+`params`, `contract`, `bus` and `capacity` are keywords at
+locus-member position, where each introduces its block. `capacity` introduces an
+F.22 `capacity { ... }` block carrying
 zero or more `pool X of T;` / `heap Y of T;` slot declarations.
-`as_parent_for` and `indexed_by` are **hard keywords** used only
+`as_parent_for` and `indexed_by` are keywords only
 in slot-clause position inside a capacity block: `pool P of T
 as_parent_for ChildL;` (v1.x-4 — share the slot's allocator with
 a child locus's same-named slot at accept time) and `pool P of T
 indexed_by field;` (v1.x-FORM-4 — names the hashmap key field on
-a `@form(hashmap)` cell type).
+a `@form(hashmap)` cell type), and after a struct field's type,
+`checks: bounded[Check; 16] indexed_by name;` (a wire map, spec/api.md §
+Codecs), there followed by `-> <field>` for a map of values
+(`indexed_by name -> status`).
 The slot-kind words `pool` and `heap` are **contextual idents** —
 they lex as ordinary Idents and the parser recognizes them only
 in slot-decl head position inside a capacity block. So
@@ -1474,34 +3398,41 @@ in slot-decl head position inside a capacity block. So
 all stay admissible outside capacity blocks. Same F.10-style
 narrowing the closure-keyword family uses for `approx` / `within`.
 
-### Lifecycle keywords
+### Lifecycle keywords (contextual)
 
 ```
 birth           accept          release         run
 drain           dissolve        on_failure
 ```
 
-### Mode keywords
+Keywords at locus-member position, where each introduces its hook
+(`run() { … }`, `accept(c: Child) { … }`, `on_failure(c: Child)
+{ … }`); `birth` and `dissolve` also name an `epoch` spec inside a
+closure body, and a `@phase_effects( … )` key or a claim's `during`
+phase names any of them. A field, parameter, local or free fn may be
+named `run`; a locus METHOD may not (above).
 
+### `mode` (not a keyword)
+
+`mode` is not a keyword (F.61): it lexes and parses as an ordinary
+identifier in every position, a locus method's name included. At
+locus-member position, `mode NAME` followed by `(`, `->` or `{` is
+refused there with one located error naming the `fn` to write:
+
+```text
+work.hl:4:5: parse error: locus modes were removed in 0.38: write `fn rebalance(...)` (a mode compiled as an ordinary method; spec/decisions.md F.61)
 ```
-bulk            harmonic        resolution
-```
 
-`mode` is a **contextual keyword**: recognized only
-at locus-member position (as the leading token of a `mode_decl`
-production in `grammar.ebnf` § 11). Outside that position it
-lexes as an ordinary Ident, so `cam.mode: Int` and similar
-param/field uses are admissible — relevant for raylib-style
-bindings where `mode` is a natural API name. Same F.10-style
-narrowing as `bindings`, `birth_check`, `pool`, `heap`.
-`bulk` / `harmonic` / `resolution` remain reserved (they sit in
-member-name position via `try_keyword_as_name`).
-
-### Projection-class keywords
+### Projection-class keywords (contextual)
 
 ```
 projection      rich            chunked         recognition
+tier
 ```
+
+Keywords in a locus header's post-`:` list (`locus Cache : tier 1,
+projection rich`); `rich`, `chunked` and `recognition` also in type
+position when a `<` follows (`rich<Sample>`).
 
 ### Placement keywords (F.31)
 
@@ -1524,29 +3455,34 @@ placement specs (topology Phase 1a). Phase 1b adds
 A..B, replicas = K)`). All are contextual idents — outside their
 positions they lex as ordinary Idents
 and can name fns / vars / fields (same F.10-style narrowing the
-closure / mode keyword families use). Note L3-domain names go
-through the identifier rule, so a **hard** keyword (e.g. `bulk`)
+closure keyword family uses). Note L3-domain names go
+through the identifier rule, so a **hard** keyword (e.g. `match`)
 can't name a domain — use a plain identifier. `cores` range
 bounds and set elements are integer literals; the range reuses
 the expression tokens `..` (exclusive) / `..=` (inclusive).
 
-The pre-F.31 `schedule` keyword is gone — the `: schedule
+`schedule` is no keyword (F.56): the pre-F.31 `: schedule
 cooperative | pinned` per-locus annotation no longer exists.
 Placement is a `main`-only deployment seam (`bindings`'s
 sibling), not a per-locus annotation.
 
-### Closure keywords
+### Closure keywords (contextual)
 
 ```
 closure         epoch           persists_through    resets_on
+resets_per_epoch
 ```
+
+`closure` is a keyword at locus-member position (`closure NAME
+{ … }`); the other four lead a clause inside a closure body — `epoch`
+when an epoch spec follows it, the three lists when their `(` does.
 
 `approx` and `within` are **contextual keywords**, recognized
 only inside a `closure { ... }` block body (and only in the
 specific positions the closure-assertion grammar admits them).
 They lex as ordinary Idents elsewhere, so `fn approx(...)` and
 `let within = ...` are admissible outside closure bodies. Same
-F.10-style narrowing the mode-keyword family uses
+F.10-style narrowing the framework vocabulary uses
 post-dot. Shipped 2026-05-11; resolves
 `notes/hale-friction.md` 2026-05-10
 `closure-keyword-shadows-helper-ident`.
@@ -1560,86 +3496,106 @@ a closure clause). Both lex as ordinary Idents elsewhere — so
 `let captures = ...` and `fn inline(...)` stay admissible
 outside closure bodies. Same F.10-style narrowing.
 
-### Recovery primitives
+### Recovery primitives (contextual)
 
 ```
 restart         restart_in_place    quarantine      reorganize
 bubble
 ```
 
+Keywords at statement head when a `(` follows (`restart(c) for 3;`,
+`bubble(err);`), and as event names in `persists_through( … )` /
+`resets_on( … )`. Elsewhere they are names (`self.restart`, `let
+restart = …`, `fn restart()` in a locus); a free fn may not take one
+(above).
+
 `violate` (v1.x-VIOLATE, F.27) is a **contextual keyword**:
 recognized only as the leading token of a statement inside a
 locus method body (the `violate_stmt` production in
-`grammar.ebnf` § 14). Outside that position it lexes as an
+`grammar.ebnf` § 13). Outside that position it lexes as an
 ordinary Ident, so `let violate = ...` and `fn violate(...)`
 stay admissible. The optional trailing `with` in
 `violate NAME with EXPR;` is the previously-reserved keyword
 `with` (no longer reserved-for-future-use); recognized only as
 the separator before the payload expression in this production.
 
-### Contract keywords
+### Contract keywords (contextual)
 
 ```
 expose          consume         inferred
 ```
 
-### Bus keywords
+Keywords inside a `contract { }` block (`expose` / `consume` at a
+member's head) and after a `params` / `contract` head's `:`
+(`inferred`).
+
+### Bus keywords (contextual)
 
 ```
 subscribe       publish         on              of
+where
 ```
 
-### Perspective keywords
+Keywords inside a `bus { }` block (`subscribe` / `publish` at a
+member's head, `of type T` after the subject, `where key == …` on a
+keyed subscription), in a capacity slot (`heap items of T`), in a
+claim (`publish T;` / `subscribe T;` grants, `bound C <= N on paths
+from G`) and after a binding entry (`where same_process`). `publish`
+is also an effect-class name and an `@effects(publish: { … })` key.
 
-```
-stable_when     serialize_as    serves          reperspective
-```
-
-`serves` (Phase 2a) is a **contextual keyword** —
-recognized only in a locus header's post-`:` list, as the
-`serves P` conformance clause (`locus RouterV1 : serves Router`).
-`reperspective` (Phase 2b) is a **contextual keyword**
-recognized only as a statement head followed by `self`
-(`reperspective self.<field> as <Impl>;`). Outside those positions
-both lex as ordinary Idents, so `fn serves(...)` /
-`let reperspective = ...` stay admissible. Same F.10-style
-narrowing the placement / closure keyword families use.
-
-`perspective` (a **hard** declaration keyword) doubles as a type
-constructor: `perspective(P)` in type position is a handle to the
-contract `P`. The parser recognizes it by the `perspective`
-token followed by `(`.
-
-### Statement / expression keywords
+### Statement / expression keywords (hard)
 
 ```
 let             mut             if              else
 match           for             in              while
 return          break           continue        true
-false           nil             tier            self
+false           nil             self
 ```
+
+These are hard keywords. `tier` moved to the projection-class words
+(contextual); `in` after `.` is a member name (`d.in(s)`), and
+`locus` and `type` are member names after `.` too (`err.locus`).
 
 Bindings are immutable by default. `let mut x = ...` declares a
 mutable binding; reassignment via `x = ...` is permitted. Without
 `mut`, reassignment is a compile-time error.
 
-`self` is meaningful only inside a lifecycle block, mode block,
-or closure block. It refers to the enclosing locus's own params
+`self` is meaningful only inside a lifecycle block, a locus `fn`,
+or a closure block. It refers to the enclosing locus's own params
 and contract-exposed state. Outside such a block, `self` is a
 parse error.
 
 ### Predefined type names (NOT keywords)
 
 ```
-Int             Uint            Float           Decimal
+Int             U64             I32             U32
+I16             U16             I8              U8
+Float           Decimal         U256            I256
 String          Bool            Time            Duration
 Bytes           BytesView       StringView      BytesMut
 ```
 
+`U256` / `I256` (GH #1934) are the 256-bit integers; in expression
+position `U256::f` and `I256::f` name the functions of `std::u256` and
+`std::i256` (`U256::from_int(5)`, `U256::parse(s) or ...`), and they
+have no literal of their own (spec/types.md § U256 and I256). `U64`
+(GH #2121) is the 64-bit unsigned integer: `U64::f` names the functions
+of `std::u64`, an integer literal whose place is a `U64` is one, and a
+decimal integer literal past `Int`'s max (`2^63` through `2^64 - 1`) is
+one by itself; past `2^64 - 1` it is a lex error (spec/types.md § U64).
+`I32`, `U32`, `I16`, `U16`, `I8` and `U8` (GH #2132) are the
+fixed-width integers: `U8::f` names the functions of `std::u8` (and so
+on), and an integer literal whose place is one is one, held to its
+range where it is written (spec/types.md § Fixed-width integers).
+
 `BytesView` / `StringView` (F.30) are non-owning views over a
 `BytesBuilder`'s buffer; `BytesMut` (#3) is a raw `{ptr, len}`
 writable/readable window (a `Topic.write` ring slot or a
-`MirrorRing` window). See `spec/types.md`.
+`MirrorRing` window). See `spec/types.md`. `Time` and `Duration`
+are declared by the stdlib's seed (`type Duration = quantity Int in
+ns;`, `type Time = point Duration;`, spec/units.md § The stdlib's
+time catalogue); a type position reads either name as that
+declaration, whose values keep the primitive's representation.
 
 PascalCase per the type-name convention. The lexer emits these
 as `Ident` tokens; the parser recognizes them by name in **type
@@ -1651,22 +3607,24 @@ namespace names that would otherwise occur.
 
 Shadowing a predefined type name with a user-defined type
 (`type Int = ...`) is permitted by the grammar but produces a
-compiler warning.
+compiler warning. A scalar declaration (a quantity, a point, an
+identity, a range) or a `unit` of such a name is an error
+(spec/units.md § The laws, law 12).
 
-### Reserved for future use (not yet legal)
+### Reserved for future use
 
-```
-trait           impl            async           await
-macro
-```
+None. `trait`, `impl`, `async`, `await` and `macro` were reserved here
+with no grammar; F.47 unreserved all five, and each is an ordinary
+identifier, free as a field, parameter, local, type or fn name. A
+feature that ever takes one of them takes it as a contextual keyword
+(F.43).
 
-(`with` is no longer in this list — v1.x-VIOLATE recognizes it
-as a contextual keyword inside the `violate_stmt` production.
-`where` is no longer in this list either — Form K
-recognizes it as the suffix keyword on `binding_entry` carrying
-operational constraints.)
+(`with` and `where` left this list earlier: v1.x-VIOLATE recognizes
+`with` as a contextual keyword inside the `violate_stmt` production,
+and Form K recognizes `where` as the suffix keyword on
+`binding_entry` carrying operational constraints.)
 
-`yield` is a real statement keyword (m26b) — explicit
+`yield` is a statement keyword (m26b) — explicit
 cooperative yield point; lowers to a bus-queue drain in
 codegen. Listed under cooperative-scheduler keywords.
 
@@ -1675,12 +3633,16 @@ current locus's lifecycle from inside one of its own methods
 (the locus analogue of `return`). Only valid inside a locus
 method body. See spec/semantics.md § "terminate".
 
-### Cooperative-scheduler keywords
+### Cooperative-scheduler keywords (contextual)
 
 ```
 yield
 terminate
 ```
+
+Keywords at statement head when `;` follows (`yield;`,
+`terminate;`); names everywhere else (`fn yield_now()`, `let
+terminate = …`, `self.terminate`).
 
 ### Fallible / error-addressing keywords (v1.x-FORM-1)
 
@@ -1710,9 +3672,10 @@ admissible.
 - **`or`** — recognized as a postfix on any expression of
   fallible type (the `or_clause` production). Four RHS forms:
   `or raise` (propagate one frame up the call stack),
-  `or discard` (swallow the error and substitute Unit —
-  rejected at typecheck on calls whose success type is non-Unit;
-  sugar for the old `or noop(err)`), `or fail <expr>` (B3 / G6 —
+  `or discard` (swallow the error and produce Unit — on a
+  value-bearing call only as a whole statement, where the value
+  is dropped too; refused where the value is used; sugar for the
+  old `or noop(err)`), `or fail <expr>` (B3 / G6 —
   diverge like `raise` but with a fresh payload of the enclosing
   fallible fn's declared error type), `or <expression>`
   (substitute), `or <handler-call>` (hand off).
@@ -1743,6 +3706,75 @@ Rule of thumb for use:
   uses the sentinel-with-discriminator idiom instead
   (`parse_int` / `can_parse_int`). Not every stdlib fn is
   fallible — the marker is reserved for true error paths.
+
+### Unit dialect words (GH #1076)
+
+```
+unit            quantity        point           distinct
+```
+
+All four are **contextual keywords** (spec/units.md
+§ Declarations), each recognized in one position and an ordinary
+`Ident` everywhere else, so a local, field, parameter, `fn` or
+method may still be named by any of them:
+
+- **`unit`** — at top level, when a name and then `=` or `;`
+  follow it: `unit ms = 1_000 us;`, `unit tick;`.
+- **`quantity`**, **`point`**, **`distinct`** — right after a
+  `type` declaration's `=`, when a type expression follows:
+  `type Money = quantity Int in cent;`. `type P = point;` still
+  aliases a type named `point`.
+
+`range`, `round` and `origin` name the clauses of a scalar type's
+`{ }` block (`type Byte = Int { range: 0..256; }`) and are not
+words anywhere else. `in` stays a hard keyword; after `.` it is a
+member name, so `d.in(s)` is an ordinary method call.
+
+### Surface words (GH #1417)
+
+```
+api             rpc             requires
+```
+
+All three are **contextual keywords** (spec/api.md § Surfaces and
+their rows), each recognized in its positions and an ordinary `Ident`
+everywhere else:
+
+- **`api`** — at top level, when a name and then `{` follow it: `api
+  Public { … }` declares a surface. It stays an ordinary identifier
+  elsewhere, as the `api::serve` path head (the `bindings { api: … }`
+  entry head of the retired structural path is refused, spec/semantics.md
+  § The api binding).
+- **`rpc`** — at the head of a row inside an `api` block (`rpc
+  Orders::place;`), and as the annotation `@rpc` on a locus fn.
+- **`requires`** — after a row's handler, inside `@rpc( … )`, and
+  among a hub binding's clauses: `requires: [trader]`.
+
+`api::serve( … )` is a call whose arguments after the surface and the
+transport are named (`as:`, `receivers:`, `bound:`, `on_full:`); no
+other call takes named arguments (spec/api.md § Serving).
+`serve` itself is no keyword: the call is recognized by its path, and
+`serve` is a name everywhere. Nor are `http`, `principals` and
+`roles` (F.56): `http` is the stdlib module of the `http::Rpc`
+transport, and `principals:` and `roles:` are ordinary params of the
+transports and hubs.
+
+### Fleet words (phase 4)
+
+```
+fleet           host
+```
+
+Both are **contextual keywords** (spec/verification.md § Fleet
+composition), ordinary names everywhere else:
+
+- **`fleet`** — at top level, directly before `locus`: `fleet locus
+  Prod { … }` declares a deployment of other seeds' mains. A fleet is
+  a locus KIND, beside `main`.
+- **`host`** — in a placement entry inside a fleet locus, once per host
+  the param runs an instance on: `orders: host("box-a");`,
+  `gw: host("box-a"), host("box-b");`. A fleet's other placement, `replicas(n)`,
+  reuses the placement word.
 
 ## Operators
 
@@ -1840,6 +3872,10 @@ annotations are not in v1.
 #   $   ?   ??  ?:
 ```
 
+One position gives `?` a meaning: after a record field's name, `x?: T`
+declares an optional field (spec/types.md § Optional fields, F.52).
+Anywhere else, after a type (`T?`) included, it is a parse error.
+
 ## Literals
 
 ### Integer literals
@@ -1848,13 +3884,48 @@ annotations are not in v1.
   separators).
 - Hexadecimal: `0xFF`, `0x1A_2B`.
 - Octal: `0o755`.
-- Binary: `0b1010_1010`.
-- Optional type suffix: `42i32`, `0xFFu64`. Default: `int`.
+- Binary: `0b1010_1010`. The prefix `0b` / `0B` begins a binary literal only when a binary digit (or `_`) follows it; otherwise the `0` is a decimal zero and the letters after it are a unit (`0B` is zero of a unit `B`, `0byte` zero of `byte`, as `1B` is one).
+- There is no type suffix. A decimal integer written against a name
+  is a decimal literal (`d`) or a quantity literal (any other name,
+  the time units among them), below; a radix integer followed by a
+  name is a parse error.
+- Byte: `b'/'`, `b'a'`, `b'\n'`, `b'\xff'` (GH #1995). One byte
+  between single quotes, after a `b`, is an integer literal of the
+  byte's value: `b'/'` is `47`, and it is an `Int` wherever an
+  integer literal is legal (an operand, an arm's pattern, a
+  constant, an array element). The body is one printable ASCII
+  character (`0x20..=0x7e`; `b'"'` needs no escape) or one escape:
+  `\n`, `\t`, `\r`, `\\`, `\'`, `\"`, `\0`, or `\xNN` for any
+  byte `0x00..=0xff` (the `b"..."` table, below, plus `\'`). The
+  lexer refuses, at the literal, an empty `b''`, a body of more
+  than one byte (`b'ab'`, `b'\n\t'`), a non-ASCII character
+  (`b'é'` is two bytes in UTF-8: write `\xNN`, or `b"é"` for a
+  `Bytes` of its encoding), a raw control character, an unknown
+  escape, and an unescaped quote (`b'''`). Outside a byte literal
+  `'` is not a token: there are no character literals.
 
 ### Float literals
 
-- Decimal: `3.14`, `1.0e-3`, `2.5E+10`.
-- Optional type suffix: `3.14f32`, `2.5f64`. Default: `float`.
+- Decimal: `3.14`, `1.0e-3`, `2.5E+10`. An `e` or `E` is an exponent
+  only when a digit, or a sign and a digit, follows it.
+- There is no type suffix: but for the decimal literal's `d`
+  (below), a float written against a name is a parse error.
+
+### Quantity literals (GH #1076)
+
+- A decimal integer immediately followed, with no space, by a name:
+  `500ms`, `3bp`, `5kg`, `2min`, `1_250_000USD`, `2EUR`. One token,
+  carrying the magnitude and the unit's name as written. Integer
+  magnitudes only. The lexer knows no unit: which one the name is,
+  a unit of the stdlib's time catalogue or one a program declares,
+  is the catalogue's to say where the literal is checked (U4).
+- The unit is named in the units' own namespace, never a local's:
+  a quantity literal is its unit's component's quantity, at the
+  quantity's denomination when it is a whole count of it (`1000mg`
+  of a quantity in grams is 1) and else at its unit (`5mg`),
+  converted at compile time into the denomination it
+  flows into (spec/units.md § Literals). A
+  unit no `unit` declares is refused at the literal.
 
 ### Decimal literals
 
@@ -1864,9 +3935,28 @@ annotations are not in v1.
 
 ### Time / duration literals
 
-- Duration suffixes: `ns`, `us`, `ms`, `s`, `m`, `h`, `d`.
-  Examples: `100ms`, `5s`, `1h30m`. Compound forms permitted.
-- Time literals: ISO-8601 between backticks: `` `2026-05-08T12:00:00Z` ``.
+- A duration literal is a quantity literal of a unit of the stdlib's
+  time catalogue (`std::time`, spec/units.md § The stdlib's time
+  catalogue): `ns`, `us`, `ms`, `s`, `min`, `h`, `day`. Examples:
+  `100ms`, `5s`, `2min`, `1day`. It is a `Duration`, its value its
+  length in nanoseconds (`100ms` is 100,000,000), which the catalogue
+  computes; a program's own unit of the time component (`unit tick =
+  10 ms;`) writes `5tick` the same way. One magnitude, one unit: a
+  span of mixed units is a sum (`1h + 30min`).
+- `d` is the Decimal literal's and `day` is the day: `3d` is the
+  Decimal `3`, as it always was, and no unit may be named `d`
+  (spec/units.md, law 11). `m` is no unit: `5m` is refused as a unit
+  no catalogue declares, the message saying minutes are `min`.
+- A compound such as `1h30m` is one magnitude and the unit `h30m`,
+  which no catalogue declares: the check refuses it as a literal of
+  several units and says the sum to write (`1h + 30min`).
+- A unit declaration's factor and a denomination read the magnitude
+  and the unit as written (spec/units.md § Declarations): `unit tick
+  = 100ms;` parses as `unit tick = 100 ms;`.
+- Time literals: ISO-8601 UTC between backticks: `` `2026-05-08T12:00:00Z` ``,
+  `` `2026-09-14T08:30:15.25Z` `` (a fraction of one to nine digits; the
+  `Z` is optional; an offset is a compile error). Parsed at check time
+  into an instant (GH #607).
 
 ### String literals
 
@@ -1878,18 +3968,176 @@ annotations are not in v1.
   Rust String invariant would UTF-8-encode them as two bytes
   and surprise the caller. No `\u{NNNN}` Unicode escape at
   v1; agents needing non-ASCII drop to byte literals.
-- Raw strings (`r"..."`) and multi-line strings
-  (`"""..."""`) are NOT implemented — the lexer rejects both
-  (verified 2026-07-22, GH #228 docs-drift audit; both were
-  previously listed here aspirationally). Byte literals +
-  f-strings cover the practical cases; add these forms to the
-  lexer before re-documenting them.
+- A plain literal may span lines: a line break inside the quotes is
+  part of the value, as written, with no indentation stripped and
+  the escapes still read (the DNA's own sources do this for short
+  fixtures). Multi-line text that is itself a program, a query or a
+  document is a **block string** (below); a short text whose
+  backslashes are its own (a regex, a Windows path) is a **raw
+  string** (below).
 - F-strings (v1.x-10): `f"hello {name}"` — interpolates Hale
   expressions inside `{...}`, each rendered via the same
   formatter `println` uses. `{{` and `}}` are literal braces.
   Plain `"..."` strings keep `{` and `}` as ordinary characters
   for back-compat (no breaking change). Interpolation accepts
   any expression; types are converted with `to_string`.
+
+  Whitespace immediately inside the braces is trimmed, so
+  `f"{ x }"` and `f"{x}"` are the same. An empty interpolation
+  (`f"{}"`) is a lex error: there is no positional-argument form
+  for it to refer to.
+
+  A string literal may appear inside an interpolation
+  (`f"{lower("ADA")}"`) — the lexer tracks quote state while
+  scanning for the closing brace, so braces inside that string do
+  not close the interpolation.
+
+  **Format specs** (GH #469): an interpolation may end with
+  `:spec`, giving
+
+  ```text
+  spec := [[fill]align] [width] ["." precision] [kind]
+  align := "<" | "^" | ">"
+  kind  := "x" | "X" | "?"
+  ```
+
+  The `:` that opens a spec is the **last top-level one** that is
+  not part of a `::` path separator and not inside brackets or a
+  string — so `f"{std::str::lower(s):>8}"` splits once, correctly.
+
+  - `width` pads to at least that many **bytes** and never
+    truncates. Absent an explicit alignment, numbers pad on the
+    left and everything else pads on the right.
+  - `fill` is only recognised when an alignment follows it, which
+    is what keeps `{x:8}` a width rather than a fill of `8`.
+  - `precision` applies to `Float` and `Decimal` only; `Decimal`
+    is rendered through the exact fixed-point path, not via
+    `f64`. Maximum 17.
+  - `kind` `x` / `X` renders an `Int` or a `U64` in hexadecimal,
+    from the unsigned bit pattern (so `-1` is `ffffffffffffffff`, as
+    is `U64::max()`), and a fixed-width integer from its own width's
+    bits (`-5` as an `I8` is `fb`, GH #2132).
+  - `kind` `?` (RFC #2035, decisions F.54) renders any printable
+    value in its **structural** form, `Name { field: v }` /
+    `Enum::Variant(p)`, past every `@display` template at every
+    depth; a `String` inside a composite is quoted and a composite
+    over 32 elements truncated, as always (spec/semantics.md §
+    Rendering values as text). It takes a width, a fill and an
+    alignment (`{m:>40?}`), and no precision.
+
+  A spec that is ungrammatical is a **parse** error; a spec that is
+  grammatical but does not apply to the value's type (hex of a
+  `String`, a precision on an `Int`) is a **type** error.
+
+  **Lint — a plain string that looks interpolated.** Because a
+  plain `"..."` keeps `{` and `}` as ordinary characters, writing
+  `println("x={x}")` compiles, runs, and prints the braces. The
+  checker emits a **warning** naming the f-string form when a
+  plain string literal passed to `print` / `println` contains
+  `{name}` **and** `name` resolves to a binding in scope.
+
+  The in-scope condition is what makes it a lint rather than a
+  heuristic: `println("{}")`, `println("{\"a\": 1}")` and prose
+  about a template placeholder name nothing and stay quiet. It is
+  a warning, never an error — printing braces around a word that
+  happens to also be a local is unusual, not illegal. `{{`
+  anywhere in the literal suppresses it, since that spelling
+  signals the author knows the syntax.
+
+### Raw strings
+
+A raw string (GH #1948, 2026-11-15) is `r` before the opening quote:
+`r"C:\temp\new"`, `r"^\d+\.\d+$"`. Nothing in it is an escape — a
+`\` is a backslash — and `{` is text, so it reads exactly as written.
+It ends at the first `"`. A text that holds a `"` puts one or more `#`
+between the `r` and the quote and closes with a `"` followed by as
+many: `r#"say "hi""#`, and `r##"a "# inside"##` for a body holding
+`"#`. This is Rust's spelling, also Python's `r"…"` for the
+no-`#` form.
+
+- The value is a `String`, the same token as a `"..."` literal
+  (`STRING_LIT`): it goes wherever a string literal does.
+- It may span lines; a line break inside it is part of the value, as
+  written, with no indentation stripped. Multi-line text that indents
+  with the code is a block string.
+- There is no `fr"` or `br"` form. A `r` followed by anything but `"`
+  or `#…"` is the identifier `r`.
+- A raw string nothing closes is a lex error that names the closing
+  quote it looks for.
+
+`hale fmt` keeps it as written, like every other token.
+
+### Block strings
+
+A block string is a raw, multi-line string literal. It is for text
+that has its own syntax — Hale source written into a test fixture, a
+SQL query, a JSON document — which an escaped one-line string turns
+into `\"` and `\n` soup:
+
+```hale,fragment
+const PROGRAM: String = """
+    fn main() {
+        println("a\n{b}");
+    }
+
+    """;
+```
+
+Its value is the program exactly as it reads, ending in one line
+break (the blank line before the closing fence): the escaped string
+`"fn main() {\n    println(\"a\\n{b}\");\n}\n"`. The rules:
+
+- **Fences.** It opens with a run of three or more `"` (the *fence*)
+  that ends its line: only spaces and tabs may follow it before the
+  line break, and the text starts on the next line. It closes at the
+  first line whose first characters, after spaces and tabs, are a run
+  of exactly as many `"`; whatever follows that run on the line is
+  ordinary source (`""";`, `""")`, `""",`). A closing line whose run
+  is longer than the fence is a lex error that names the fence to use.
+  `""` is still the empty string: a block string needs three.
+- **A longer fence for quotes.** A `"""` in the middle of a line is
+  text. A line of the text that starts with a run of `"` as long as the
+  fence would close it, so such a body opens and closes with a longer
+  fence: `""""` carries a body holding a `"""` block string of its own.
+- **Indentation.** The whitespace before the closing fence is stripped
+  from every line of the text. Each line that is not blank must start
+  with exactly that whitespace, byte for byte (a tab is not four
+  spaces); a line that starts left of it is a lex error at that line.
+  Whitespace beyond it is kept. A line of spaces and tabs alone is an
+  empty line, however wide.
+- **Line breaks.** The lines join with `\n`, and a `\r\n` in the
+  source is one `\n`. The break after the opening fence and the break
+  before the closing line are not part of the value, so the value ends
+  with a line break only when a blank line stands before the closing
+  fence. A body of no lines, or of one blank line, is `""`.
+- **Raw.** No escape is processed — a `\` is a backslash — and `{` is
+  text: there is no interpolation. Any UTF-8 is text.
+- **Kind.** The value is a `String`, the same token as a `"..."`
+  literal (`STRING_LIT`), so a block string goes wherever a string
+  literal does: an argument, a `const`, a `match` arm. There is no
+  `f"""` or `b"""` form.
+
+`hale fmt` moves a block string with the code around it: the closing
+fence stands one level deeper than the line the literal opens on, and
+every line of the text keeps its distance from the fence, which is
+what keeps the value. The formatter's re-lex gate holds a block string
+to its value rather than its raw text.
+
+Why this spelling. The lexer had two string bodies, the escaped
+`"..."` (with `f""` and `b"` prefixes) and the backtick span of time
+literals and field tags; it had no raw form, and earlier drafts of this
+section listed `r"..."` and `"""..."""` aspirationally. A raw block
+answers the text it exists for: embedded Hale, SQL and JSON carry
+escapes of their own (`\n` inside a Hale string, `\"` inside JSON), so
+a block that processed escapes would double every backslash in them,
+and a raw `r"..."` on one line would still be one line (it was added
+later, GH #1948, for the one-line case: a regex or a path). The fence is
+the string's own quote, so the literal reads as a string; its length
+grows instead of a `#` count (Rust's `r#"`), so a body holding the
+form itself needs no other punctuation; and the indentation is the
+closing fence's, so the text indents with the code that holds it. The
+fence-length and closing-indent rules are C# 11's raw string literals;
+the closing-indent rule is also Swift's and Java's text blocks'.
 
 ### Boolean literals
 
@@ -1928,17 +4176,143 @@ B               c               sigma           phi
 k_max           span_max
 sum             prod            min             max
 length          empty
-print           println
+print           println         eprint          eprintln
 to_string       len             abs
-Int             Float
+starts_with     contains        ends_with
+check_closures  Int             Float
 ```
 
 `Int(x)` (v1.x-11) is a built-in cast — explicit Float → Int
 narrowing via `fptosi` (truncate toward zero). Int arg is the
 identity; other types reject. There is no implicit Float → Int
 conversion; the user must commit via this constructor-shaped
-call. `to_string(x)`, `len(x)`, `abs(x)`, `min(a, b)`, `max(a, b)`
-are similarly bare-name builtins.
+call. `Float(x)` is its widening twin — Int → Float via `sitofp`,
+Float arg the identity, other types reject. These two are the only
+casts; the remaining primitive-type names are types and nothing
+else. `to_string(x)`, `len(x)`, `abs(x)`, `min(a, b)`, `max(a, b)`,
+`starts_with(s, p)`, `contains(s, p)` and `ends_with(s, p)` are
+similarly bare-name builtins, as is `check_closures()` at statement
+position. `ends_with` (GH #1995) answers only where the program
+declares no fn of that name: the name was free before it was a
+builtin, so a program's own `fn ends_with` keeps it, and it is not
+among the claimed names below.
+
+**A bare builtin call is the same call in either position.** In
+statement position the expression is evaluated and its value
+discarded, so `len(s);`, `Int(3);` and `min(1, 2);` are legal (if
+pointless) statements rather than a narrower vocabulary: a name the
+compiler answers in expression position it answers here too. The
+four printers and `check_closures()` return no value and so are
+statement-position-only. (A `bounded[T; N]` list's operations are
+its methods, F.66, with `xs.push(x)` / `xs.at(i)` / `xs.set(i, x)`
+carrying an `or` disposition because they are fallible.)
+
+#### Names a free `fn` may not take (GH #863, GH #880)
+
+These names are **claimed at the call site**, ahead of any user
+declaration:
+
+```
+sum             prod            min             max
+abs             to_string       Int             Float
+len             starts_with     contains
+print           println         eprint          eprintln
+check_closures  __fmt
+```
+
+`sum(` and `prod(` have their own production at expression head
+(the closure-assertion accumulators — see
+[`semantics.md` § Closure-test evaluation](semantics.md)).
+`min`, `max`, `abs`, `to_string`, `Int`, `Float`, `len`,
+`starts_with` and `contains` are answered by a call-expression
+arm that matches the callee name before it consults the
+program's free fns. `check_closures` is answered the same way at
+statement position. `__fmt` is what an f-string interpolation
+desugars into.
+
+A declaration of one of those names could therefore never be
+reached, so a **free `fn` may not take it** — the parser refuses
+the declaration, at the name:
+
+    `abs` is a built-in call form and cannot name a fn; rename it
+    (every `abs(...)` call site lowers to the builtin, so the
+    declaration could never be reached …)
+
+The four printers are claimed for the opposite reason, and it is
+the stronger one: they resolve through the program's fns *first*,
+and the Hale-source standard library is merged into the **same
+global fn namespace**. A `fn print(a: Int)` therefore captures
+the library's own `print("…")` calls, and a program that never
+mentions `print` again fails to build with ``fn `print` arg 0
+type mismatch: expected Int, got String``. Whether a given
+printer is reachable that way is an accident of what the library
+happens to call today, so all four are claimed.
+
+The rule is on the **declaration**, not the name. A locus
+method and an `interface` method may both still be called `sum`, `len` or `contains` — they are
+reached through a receiver (`self.sum()`, `b.len()`), which no
+builtin claims, and the standard library's own `mirror_ring.hl`
+and `bytes_builder.hl` declare `fn len()`.
+
+Everything else in this section's table stays available to a
+free `fn`. `B`, `c`, `sigma`, `phi`, `k_max`, `span_max`,
+`length` and `empty` are conventionally reserved but no call
+site dispatches on them. The accumulator vocabulary (`count`,
+`mean`) is recognized only inside a closure assertion, and the
+names of a `bounded[T; N]` list's operations (`count`, `clear`,
+`truncate`, `push`, `at`, `set`) only after a `.` on a list (F.66). The rest of the element-chain vocabulary (`map`,
+`filter`, `into`, `any`, `all`, `first`, `find`, `each`, `take`,
+`skip`, `enumerate`, `sort_into`, `reverse_into`,
+`group_count_into` — [`semantics.md` § Element
+chains](semantics.md)) is recognized only after a `.`.
+
+#### A fn named after a `bounded` operation (GH #892, F.66)
+
+A `bounded[T; N]` list's operations are its methods (`xs.count()`,
+spec/types.md § bounded[T; N]), and no fn of a program's is called
+on a value, so a free `fn` of any of the six names is the program's
+own and its free calls are its, whatever they are handed — a list
+included:
+
+```hale
+type Window { id: String; samples: bounded[Int; 8]; }
+
+fn count(xs: bounded[Int; 8]) -> Int { return 8801; }
+
+fn main() {
+    let mut w = Window { id: "w1" };
+    w.samples.push(1) or raise;
+    println(count(w.samples));      // 8801 — the declaration
+    println(w.samples.count());     // 1 — the list's operation
+}
+```
+
+`hale check` and `hale build` resolve each call to the same thing by
+its spelling alone. A free call of one of the names that no
+declaration answers is refused, spelling the method when its first
+argument is a list (`push(xs, x)` → `xs.push(x)`).
+
+Until F.66 the operations were free intrinsics that dispatched on
+their first argument's type, so a declaration over a list had to
+*shadow* the intrinsic for its own `bounded[T; N]` (element type and
+capacity included, so a user's `fn count` could not capture the
+standard library's calls on lists of its own); before GH #892 the
+intrinsic silently took the call. With the operation in method
+position there is nothing for a declaration to shadow and nothing of
+the library's for it to capture.
+
+Method position is the list's throughout: `f.get(i)` and the
+element-chain terminals (`f.filter(…).count()`) are reached through
+a receiver, which no free `fn` claims.
+
+Until GH #863 / GH #880 the declaration was accepted and the
+divergence appeared later, in one of two shapes. `hale check`
+passed and `hale build` refused the program with an unlocated
+`unsupported in codegen v0` (`len`, `starts_with`, `contains`,
+`print`, `eprintln`, `check_closures`, `__fmt`); or the program
+BUILT and silently ran the builtin instead of the body — a wrong
+answer with no diagnostic anywhere (`abs`, `to_string`, `Int`,
+`Float`, and a two-arg `min` / `max`).
 
 `print` and `println` are built-in functions, always in scope
 without an `import`. They write to stdout. `print` does not
@@ -1957,13 +4331,15 @@ its named alias `span_max`.
 ## Tokenization rules
 
 - Longest match: `==` is one token, not `=` followed by `=`.
-- Keywords win over identifiers: `run` is the lifecycle keyword,
-  not an identifier.
+- Hard keywords win over identifiers: `match` is the keyword, never
+  an identifier. A contextual keyword (`run`, `epoch`, `restart`)
+  lexes as an identifier, and the parser reads it as the keyword
+  only in its position.
 - Numeric literals are recognized greedily up to the first
   non-numeric character (after handling `0x`, `0o`, `0b`
   prefixes, decimal point, exponent, and type suffix).
-- Comments are stripped before parsing (except doc comments,
-  which are attached to the following declaration as metadata).
+- Comments never reach the token stream, doc comments included: the
+  parser attaches `///` text by position (see § Doc comments above).
 
 ## Reserved character classes
 
@@ -1972,6 +4348,7 @@ lexer errors if encountered outside a string or comment:
 
 ```
 ` (outside time literal)    \   (vertical bar mid-token, not || or |=)
+' (outside a byte literal)
 ```
 
 (Backticks are reserved for time literals only; bare backslash
@@ -1988,21 +4365,109 @@ They attach to the declaration that follows.
 |---|---|---|
 | `@ffi("c")` | free fn | external C-ABI binding |
 | `@export` | fn / locus | WASM module export; persistent singleton |
-| `@form(kind)` | locus | storage form (vec / hashmap / ring_buffer / lru_cache) |
+| `@form(kind)` | locus | storage form (vec / hashmap / set / ring_buffer / lru_cache / heap) |
 | `@locality(tier)` | locus | placement locality tier |
 | `@bounded` | locus | opt into the memory-bound proof |
 | `@unbounded` | fn | acknowledge intentional unbounded allocation |
 | `@hot` | fn | certify a hot path (promotes advisories to errors) |
+| `@vectorize` / `@vectorize(min_width: N)` | fn | every innermost loop must be vectorized on the build's target, at least `N` lanes wide when given (spec/semantics.md § Vectorized loops) |
 | `@budget(alloc_per_call = N, stack_bytes = N, block_points = N, publish = N, fanout = N)` | fn | quantitative budgets, comma-separated |
 | `@effects(none: {…})` | fn | forbid effect classes, checked transitively |
 | `@phase_effects(phase: {…}, …)` | locus | per-lifecycle-phase effect contract |
 | `@effects(causes: {…})` | fn | effect classes this fn may cause via bus edges |
 | `@supervised` | locus | every locus in the subtree has a failure policy |
-| `@secret` | fn param | the value must not reach a publish or log/file sink |
+| `@sealed` | locus | this locus's `params` are readable only from inside it |
+| `@repo(T)` | locus | the locus is where `T`'s state lives; held to the method set and the state classes (spec/api.md § Repositories) |
+| `@idempotent` / `@not_idempotent` | fn | a `@repo` method's marker: repeating the write is, or is not, safe |
+| `@raise` | free fn | the conversion an `or raise` applies from the fn's one parameter's type to its result's; implies `@effects(none: {syscall, publish, spawn, block})` (spec/semantics.md § `or` disposition) |
+| `@secret` | fn param | **lint**: flags a value reaching a publish or log/file sink in the same body |
 | `@effects(publish: {…})` | fn | the allowed publish set |
+| `@effects(depends: {…})` | locus | complete set of subjects that may transitively reach any handler |
+| `@effects(is: {…})` | fn | classify this fn as a source of the named effect classes |
+| `@effects(only: {…})` | fn | CLOSED contract — the inferred set must be a subset of these |
 | `@no_syscall` `@no_block` `@no_ffi` `@no_publish` `@no_spawn` `@no_recursion` `@deterministic` | fn | sugar for the `@effects(none: …)` forms |
 | `@no_panic` | fn | no reachable trap (disposition coverage — a different analysis) |
+| `@rpc` / `@rpc(requires: [ROLE, …])` | locus fn | a row of the seed's default surface (spec/api.md) |
+
+The fn CONTRACT annotations — `@unbounded`, `@hot`, `@budget(...)`,
+`@vectorize` and the effect assertions — stack on one fn in any order; `@ffi` and
+`@export` say what a declaration IS and take the slot alone. A stack
+that contradicts itself (the same annotation twice, or `@unbounded`
+with a contract that forbids allocation) is a check-time error at the
+annotation. See `spec/verification.md` § Decorator stacks.
+
+`effect NAME = { A, B };` optionally DEFINES a class as the union of
+others. A composed class owns no bit of its own, so forbidding it
+forbids every member, and a fn reaching a member carries it. Members
+may be built-ins or other declared classes; a definition cycle is
+rejected.
+
+The built-in classes are `syscall`, `block`, `time`, `entropy`,
+`env`, `ffi`, `publish`, `spawn`, `recursion`, `alloc`,
+`secret_use` (GH #436 — a privileged operation over confined secret
+material, carried by `std::secret`'s methods), and `stdio` (a write to
+standard output or standard error; a sub-class of `syscall`, carried
+with it by `println`, `print`, `eprintln`, `eprint` and every stdlib
+leaf writing fd 1 or 2). **Every built-in name
+is reserved**: `effect secret_use;` — or `effect syscall;` — is an
+error, because the built-in wins at every use site and the
+declaration would be a silent no-op.
+
+`effect NAME;` is a top-level **declaration**, not an annotation:
+it introduces a user effect class that `is:` / `none:` / `causes:`
+then name like a built-in. `effect` is a **contextual keyword** —
+recognized only at the start of a top-level item followed by an
+identifier and `;`, so an existing `effect` binding is unaffected.
+Declared classes are single-seed (see `spec/verification.md`).
 
 Effect annotations stack with each other and with `@hot` /
 `@budget(...)`; see `spec/verification.md` for what each class
 means and where its truth comes from.
+
+`group NAME = { … } [may_be_empty];` is a top-level **declaration**
+of claim vocabulary — or, as a set difference, `group NAME = program
+except { … };` / `group NAME = OTHER except { … };` (F.69, GH #2223:
+the base's members less the exclusions, every exclusion a member of
+the base) — `domain NAME = { … };` declares a closed index
+domain for effect families (`effect knowledge(wing);`), and
+`claims { … }` is a main-locus member holding named bundle-level
+claims (GH #382). The claim verbs are `forbid reaches` (with `via`
+/ `during` / `avoiding` modifiers), `only edges` (grant
+enumeration), `bound` (path budgets over user classes, plus the
+built-in `secret_use` — the one counted built-in with no `@budget`
+spelling), `require subscribes|publishes` (existence),
+`require sealed(all G)` and `require attributed(all C)` (GH #436 —
+universals over the closed world rather than over a path), `require
+listens(all G, loopback)` (F.69, GH #2227 — every listener a member
+builds binds a constant loopback address), `forbid builds(G, T { f })`
+(F.69, GH #2224 — no literal of `T` a body of the group reaches sets
+`f`), `forbid flows(T.f, args(G))` (F.69, GH #2226 — no value derived
+from `T.f` is passed to a member of `G`), `cover`,
+and `count`. All introducers — `group`, `claims`,
+`domain`, `forbid`, `reaches`, `builds`, `flows`, `args`, `via`, `may_be_empty`, `edges`,
+`bound`, `require`, `sealed`, `listens`, `loopback`, `attributed`,
+`all`, `cover`, `count`, `during`, `avoiding`, `seed`, `except`
+— are **contextual keywords**, recognized in their positions only,
+so existing identifiers with those names are unaffected. `except` is
+live after a group declaration's base and after a group operand of a
+claim form (`forbid reaches(program except { cli }, …)`, the
+difference written inline), nowhere else.
+`@budget(<user class> = N)` bounds calls to declared carriers of
+the class. See `spec/verification.md § Claims` and
+`spec/grammar.ebnf`.
+
+F.69 (LN4): `principal` and `holds` (`principal operator holds
+reviewer;`) and `runs_under` (`@runs_under(reviewer) locus L { … }`) are
+contextual: `principal` is the declaration at top level when a name
+follows it, `holds` only inside one, and `runs_under` only after `@` in a
+locus's decorator position. See `spec/verification.md` § The transition
+system.
+
+F.69 (LN4): the temporal claims' words — `always`, `before`,
+`concurrent`, `eventually`, `under`, `fair`, `decreases`, `conserves`,
+`across`, `invariant`, `and`, `at`, the counts `published`, `pending`,
+`delivered`, `sending`, `tokens`, `born`, `ran`, `ended`, and the events
+`deliver` and `teardown` (beside `birth`, `publish` and `run`) — are
+contextual, words of a claim form only (`require always(published(topic
+Replies) <= delivered(topic Requests at server)) invariant …`). See
+`spec/verification.md` § Claims.

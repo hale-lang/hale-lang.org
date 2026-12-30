@@ -1,57 +1,99 @@
 ---
-/*
-  One example: the program and what the compiler says about it, beside a
-  deliberate one-line break and the compiler's refusal. `cap` is this
-  example's slice of src/generated/examples.json, written at build time by
-  scripts/capture-examples.mjs from the compiler itself; nothing under a
-  machine label is typed by hand.
-*/
 import Hale from './Hale.astro';
 
-interface Props { ex: any; cap: any }
+interface Props {
+  ex: any;
+  cap: any;
+}
+
 const { ex, cap: c } = Astro.props;
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const prose = esc(ex.prose).replace(/`([^`]+)`/g, '<code>$1</code>');
-const del = (s: string) => s.split('\n').map((l) => `<span class="del">${esc(l)}</span>`).join('\n');
-const add = (find: string, rep: string) =>
-  rep.split('\n').filter((l) => !find.includes(l)).map((l) => `<span class="add">${esc(l)}</span>`).join('\n');
-const diff = ex.brk
-  ? [`<span class="note">${esc(ex.brk.note)}</span>`, del(ex.brk.find), add(ex.brk.find, ex.brk.replace),
-     ...(ex.brk.extraFind ? [del(ex.brk.extraFind), add(ex.brk.extraFind, ex.brk.extraReplace)] : [])].join('\n')
+const proseHtml = esc(ex.prose).replace(/`([^`]+)`/g, '<code>$1</code>');
+
+const diffText = ex.brk
+  ? [
+      `# ${ex.brk.note}`,
+      ...ex.brk.find.split('\n').map((l: string) => `- ${l}`),
+      ...ex.brk.replace
+        .split('\n')
+        .filter((l: string) => !ex.brk.find.includes(l))
+        .map((l: string) => `+ ${l}`),
+      ...(ex.brk.extraFind
+        ? [
+            ...ex.brk.extraFind.split('\n').map((l: string) => `- ${l}`),
+            ...ex.brk.extraReplace
+              .split('\n')
+              .filter((l: string) => !ex.brk.extraFind.includes(l))
+              .map((l: string) => `+ ${l}`),
+          ]
+        : []),
+    ].join('\n')
   : '';
-const hasBrk = Boolean(ex.brk || ex.session);
-// Machine output as escaped strings: a label line, then what the compiler printed.
-const machine = (label: string, body: string) => `<span class="label">${esc(label)}</span>\n${esc(body)}`;
-const runHtml = c.run ? machine(`$ hale run ${ex.file}`, c.run.output) : '';
-const brkHtml = ex.brk && c.brk ? machine(`$ hale check ${ex.file}`, c.brk.output) : '';
-const sessionHtml = ex.session && c.session
-  ? machine(`$ ${ex.session.steps.join('\n$ ')}`, c.session.output + (c.session.source === 'pinned' ? `\n\n# ${c.session.label}` : ''))
-  : '';
+
+const runOut = c.run ? `$ hale run ${ex.file}\n${c.run.output}` : '';
+const brkOut = ex.brk && c.brk ? `$ hale check ${ex.file}\n${c.brk.output}` : '';
+const sessionOut =
+  ex.session && c.session
+    ? `$ ${ex.session.steps.join('\n$ ')}\n\n${c.session.output}${
+        c.session.source === 'pinned' ? `\n\n# ${c.session.label}` : ''
+      }`
+    : '';
 ---
-<article class="ex" id={ex.id}>
-  <div class="copy">
-    <h2>{ex.title}</h2>
-    <p set:html={prose} />
-    <a href={ex.docs.href}>{ex.docs.label} →</a>
-    {ex.play && <a href={ex.play.href} target="_blank" rel="noopener">{ex.play.label} ↗</a>}
+<article
+  id={ex.id}
+  class="py-12 border-t border-slate-200/80 dark:border-slate-800/80 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start"
+>
+  <div class="lg:col-span-4 lg:sticky lg:top-24">
+    <span class="block text-xs font-mono font-semibold uppercase tracking-wider text-sky-700 dark:text-sky-400">
+      {ex.eyebrow}
+    </span>
+    <h3 class="mt-1.5 text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+      {ex.title}
+    </h3>
+    <p
+      class="mt-3 text-[0.95rem] leading-relaxed text-slate-600 dark:text-slate-400"
+      set:html={proseHtml}
+    />
+    <div class="mt-4 flex flex-wrap gap-4 text-sm font-medium">
+      <a
+        href={ex.docs.href}
+        class="text-sky-700 dark:text-sky-400 hover:underline underline-offset-4"
+      >
+        {ex.docs.label} →
+      </a>
+      {ex.play && (
+        <a
+          href={ex.play.href}
+          class="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:underline underline-offset-4"
+        >
+          {ex.play.label} →
+        </a>
+      )}
+    </div>
   </div>
-  <div class="panel">
-    <input type="radio" name={`tab-${ex.id}`} id={`tab-${ex.id}-ok`} checked />
-    {hasBrk && <input type="radio" name={`tab-${ex.id}`} id={`tab-${ex.id}-brk`} />}
-    <div class="ptabs" role="radiogroup" aria-label="The program, or its break">
-      <label for={`tab-${ex.id}-ok`}>program</label>
-      {hasBrk && <label for={`tab-${ex.id}-brk`}>{ex.session ? 'record & replay' : 'break it'}</label>}
-    </div>
-    <div class="pane pane-ok">
-      <Hale code={ex.program} title={ex.file} kind={ex.tier} />
-      {runHtml && <pre class="machine run" set:html={runHtml} />}
-    </div>
-    {hasBrk && (
-      <div class="pane pane-brk">
-        {ex.brk && <pre class="diff" set:html={diff} />}
-        {brkHtml && <pre class="machine err" set:html={brkHtml} />}
-        {sessionHtml && <pre class="machine run" set:html={sessionHtml} />}
-      </div>
+
+  <div class="lg:col-span-8 example-panels space-y-4">
+    <Hale code={ex.program} title={ex.file} kind={ex.tier} />
+    {runOut && <Hale code={runOut} title="stdout" lang="text" copy={false} />}
+    {sessionOut && <Hale code={sessionOut} title="hale replay" lang="text" copy={false} />}
+    {ex.brk && (
+      <details class="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/40">
+        <summary class="px-4 py-2.5 text-xs font-mono font-medium text-slate-600 dark:text-slate-400 cursor-pointer hover:text-slate-900 dark:hover:text-slate-100">
+          Inspect compiler refusal — {ex.brk.note}
+        </summary>
+        <div class="p-4 pt-2 space-y-3 border-t border-slate-200/80 dark:border-slate-800/80">
+          <Hale code={diffText} title="diff" lang="diff" copy={false} />
+          {brkOut && (
+            <Hale
+              code={brkOut}
+              title="hale check"
+              lang="text"
+              copy={false}
+              foot={['compile-time check', 'exit 1']}
+            />
+          )}
+        </div>
+      </details>
     )}
   </div>
 </article>

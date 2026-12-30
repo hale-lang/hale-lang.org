@@ -1,54 +1,30 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" role="img" aria-labelledby="title desc">
-<title id="title">Hale digital lotus</title>
-<desc id="desc">A geometric luminous lotus held inside an orbital system.</desc>
-<defs>
-  <linearGradient id="hale-line" x1="18" y1="22" x2="142" y2="140" gradientUnits="userSpaceOnUse">
-    <stop offset="0" stop-color="#72e7ff"/>
-    <stop offset="0.48" stop-color="#f7fbff"/>
-    <stop offset="1" stop-color="#9b7cff"/>
-  </linearGradient>
-  <radialGradient id="hale-core">
-    <stop offset="0" stop-color="#ffffff"/>
-    <stop offset="0.22" stop-color="#7ae8ff"/>
-    <stop offset="0.58" stop-color="#756dff" stop-opacity=".92"/>
-    <stop offset="1" stop-color="#756dff" stop-opacity="0"/>
-  </radialGradient>
-  <filter id="hale-glow" x="-80%" y="-80%" width="260%" height="260%">
-    <feGaussianBlur stdDeviation="3.1" result="blur"/>
-    <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
-  </filter>
-  <filter id="hale-soft" x="-80%" y="-80%" width="260%" height="260%">
-    <feGaussianBlur stdDeviation="8"/>
-  </filter>
-</defs>
-<circle cx="80" cy="82" r="47" fill="#4b75ff" opacity=".08" filter="url(#hale-soft)"/>
-<g fill="none" stroke="url(#hale-line)" stroke-linecap="round" stroke-linejoin="round">
-  <circle cx="80" cy="80" r="54" stroke-width="1.15" opacity=".58"/>
-  <path d="M38 46A54 54 0 0 1 122 46M31 91A54 54 0 0 0 129 91" stroke-width=".75" opacity=".34" stroke-dasharray="2 5"/>
-  <path d="M80 18v14M80 128v14M18 80h14M128 80h14" stroke-width="1.2" opacity=".84"/>
-  <path d="M42 80h76M80 42v76" stroke-width=".52" opacity=".2"/>
-  <g stroke-width="1.75" filter="url(#hale-glow)">
-    <path d="M80 89C64 71 66 48 80 31c14 17 16 40 0 58Z"/>
-    <path d="M79.8 91C58 82 45 64 44 47c20 2 34 16 35.8 44Z"/>
-    <path d="M80.2 91C102 82 115 64 116 47c-20 2-34 16-35.8 44Z"/>
-    <path d="M80 103C53 102 34 88 29 69c23-6 43 5 51 34Z"/>
-    <path d="M80 103c27-1 46-15 51-34-23-6-43 5-51 34Z"/>
-    <path d="M80 103c-18 17-38 19-52 7 13-11 31-13 52-7Z"/>
-    <path d="M80 103c18 17 38 19 52 7-13-11-31-13-52-7Z"/>
-    <path d="M35 111c18 27 72 27 90 0"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160">
+  <style>
+    .s { stroke: #006699; }
+    .f { fill: #006699; }
+    @media (prefers-color-scheme: dark) {
+      .s { stroke: #4da3d4; }
+      .f { fill: #4da3d4; }
+    }
+  </style>
+  <g class="s" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="80" cy="80" r="56" stroke-width="2.4" opacity=".42"/>
+    <path d="M80 14v13M80 133v13M14 80h13M133 80h13" stroke-width="2.8" opacity=".72"/>
+    <g stroke-width="3.6">
+      <path d="M80 90C63 71 65 46 80 28c15 18 17 43 0 62Z"/>
+      <path d="M79.8 92C57 82 43 63 42 45c21 2 36 17 37.8 47Z"/>
+      <path d="M80.2 92C103 82 117 63 118 45c-21 2-36 17-37.8 47Z"/>
+      <path d="M80 105C52 104 32 89 27 69c24-6 45 5 53 36Z"/>
+      <path d="M80 105c28-1 48-16 53-36-24-6-45 5-53 36Z"/>
+      <path d="M35 113c18 25 72 25 90 0"/>
+    </g>
+    <path d="M80 97C71 87 72 73 80 63c8 10 9 24 0 34Z" stroke-width="2.4" opacity=".78"/>
   </g>
-  <g stroke-width="1.12" opacity=".9">
-    <path d="M80 96C71 86 72 73 80 64c8 9 9 22 0 32Z"/>
-    <path d="M80 98c-12-5-19-14-20-24 12 1 19 9 20 24Z"/>
-    <path d="M80 98c12-5 19-14 20-24-12 1-19 9-20 24Z"/>
+  <g class="f">
+    <circle cx="80" cy="14" r="3.4"/>
+    <circle cx="80" cy="146" r="3.4"/>
+    <circle cx="14" cy="80" r="3.4"/>
+    <circle cx="146" cy="80" r="3.4"/>
+    <circle cx="80" cy="95" r="4.2"/>
   </g>
-</g>
-<g fill="#f8fbff" filter="url(#hale-glow)">
-  <circle cx="80" cy="18" r="2.7"/>
-  <circle cx="80" cy="142" r="2.7"/>
-  <circle cx="18" cy="80" r="2.7"/>
-  <circle cx="142" cy="80" r="2.7"/>
-</g>
-<circle cx="80" cy="94" r="14" fill="url(#hale-core)" opacity=".78"/>
-<circle cx="80" cy="94" r="2.7" fill="#ffffff" filter="url(#hale-glow)"/>
 </svg>

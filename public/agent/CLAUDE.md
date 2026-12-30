@@ -50,22 +50,30 @@ invariants:
                     floating-q ⟹ modeling-error
   I5 form-content : form claims are perspective-invariant;
                     content reduction claims are perspective-conditioned
+  ; I6 is reserved for the unit graph (GH #1076)
+  I7 lower-reads  : lowering consumes rows, never derives them
+  I8 dialect      : every dialect's graph is closed at a named horizon;
+                    past it is a hole, never an assumption
+  ; I7 holds for the tables lowering reads today; spec/registry.md's
+  ; legacy rows name the residue (F.40 phase 2)
 
 hale ≜ operationalization(DESIGN, substrate=language)
-map:
-  locus               ↔ Σ
-  type                ↔ Σ-proto (no lifecycle/flow)
-  contract            ↔ Π@depth-edge
-  expose | consume    ↔ Π↑ | Π↓
-  capacity{pool,heap} ↔ K-tuple, slot-0 implicit Arena
-  on_failure          ↔ ↑
-  drain (cascade)     ↔ ∥ depth-first
-  projection class    ↔ K-conditioned Π-resolution (rich|chunked|recognition)
-  bus                 ↔ Δ-composed channel, ⋈ when bound to transport
-  closure-test        ↔ I3 local check at Σ
-  perspective T       ↔ Π serialized across processes
-  fallible(E)         ↔ value-channel Π↑ (orthogonal to ↑)
-  @form(...)          ↔ K-discipline lowering, application-layer Σ
+map:                                        ; ⊥ = where the construct's graph closes (I8)
+  locus               ↔ Σ                                  ; ⊥ the entry's root
+  type                ↔ Σ-proto (no lifecycle/flow)         ; ⊥ its declaration
+  contract            ↔ Π@depth-edge                        ; ⊥ the contract's edge
+  expose | consume    ↔ Π↑ | Π↓                             ; ⊥ the contract's edge
+  capacity{pool,heap} ↔ K-tuple, slot-0 implicit Arena      ; ⊥ the locus
+  on_failure          ↔ ↑                                   ; ⊥ the owner's root
+  drain (cascade)     ↔ ∥ depth-first                       ; ⊥ the locus's subtree
+  projection class    ↔ K-conditioned Π-resolution (rich|chunked|recognition) ; ⊥ the locus
+  bus                 ↔ Δ-composed channel, ⋈ when bound to transport ; ⊥ the seed (a library seed closes nothing)
+  closure-test        ↔ I3 local check at Σ                 ; ⊥ the locus
+  interface I         ↔ Π over a locus's methods (structural) ; ⊥ the holder
+  fallible(E)         ↔ value-channel Π↑ (orthogonal to ↑)  ; ⊥ the call
+  @form(...)          ↔ K-discipline lowering, application-layer Σ ; ⊥ the locus (the slot's operation set)
+  claims | constitution ↔ laws over the derived graph        ; ⊥ the adopting main
+  placement | bindings ↔ a partition of Σ-instances, a labelling of ⋈ ; ⊥ main
 
 hale.root: ⊥(language-graph) = DESIGN itself
 ```
@@ -73,7 +81,7 @@ hale.root: ⊥(language-graph) = DESIGN itself
 ## The locus axiom
 
 Everything named and structural is a **locus** (Σ). If it has
-lifecycle, contracts, bus participation, modes, closures,
+lifecycle, contracts, bus participation, closures,
 capacity slots, or projection class, it is a fully-grown
 locus. If it is pure data — record, returnable by value, no
 flow — it is a **type**, a locus still in proto-form. There is
@@ -95,7 +103,7 @@ summary.)
    name; `params` from argv defaults; `run()` delegates to a
    free helper; `main()` reads argv and statement-instantiates
    the locus.
-2. **Namespace lotus** — empty (or config-only) `params { }`,
+2. **Namespace locus** — empty (or config-only) `params { }`,
    methods only. The language's substitute for "module of
    functions" / "static class". Instantiate once, dispatch
    through it.
@@ -145,7 +153,21 @@ real services; full treatment in `docs/src/services/patterns.md`):
   that entity's traffic — never filter in the handler. The answer
   to "N dynamic keyed children with lifecycle"; the bus *is* the
   keyed routing table, so you never need a map of loci. Declare
-  `release(c)` so children reclaim.
+  `release(c)` so children reclaim. For a FIXED worker fleet
+  (parallelism, not per-entity state) use the replica variant
+  instead: `pinned(..., replicas = K)` + `subscribe T as h where
+  key == replica` — K shards, one subscribe line, K spelled once.
+- **One owner, many askers** — when loci need ANSWERS from one owner
+  of a resource (a connection, a file), serve its surface in process,
+  `api::serve(S, intra_process::Rpc { }, as: "db", bound: N, on_full:
+  wait)`, and give each asker `api::client(S, intra_process::Client {
+  exposure: "db", timeout: 2s })`. Calls run one at a time per receiver,
+  in order (no lock), inline when caller and owner share a thread; match
+  every outcome (`Refusal` = did not run, `Lost` = may have run). A list
+  of receivers (`receivers: { Conn: [self.a, self.b] }`) is a connection
+  pool. Callers on `async_io` pools park; `hale check` refuses calls that
+  could wait on each other. A topic tells; a surface asks. See
+  `docs/src/services/requests.md`.
 - **Demand-driven discovery** — a subscription triggers the
   `accept()`; topology grows from the data, zero hardcoded children.
 - **Hot-path counters/gauges** — locus methods returning locus
@@ -166,10 +188,16 @@ Filter these reflexes before they cost you time.
 
 - **No `import` / `use` syntax for stdlib.** Stdlib is called
   inline through `std::*` paths (`std::io::fs::read_file(p)`).
-  Cross-seed user libraries use `import "lib/x" as alias;`.
+  Cross-seed user libraries use `import "lib/x" as alias;`; an
+  import list (`import "lib/x" as x { Row, f as g };`) spells
+  those names bare in the seed and re-exports them to its
+  importers (`<its alias>::Row`, the same declaration). No globs.
 - **No visibility modifiers** (`pub`, `private`). Every
   top-level decl in a seed (one directory) is visible to every
   file in that seed. Decompose by concern, not visibility.
+- **No in-file `module NAME { }` blocks** (F.57). A module is a
+  directory, reached by `import`; within a seed, split code
+  across files at the top level. `module` is an ordinary name.
 - **No `async` / `await`.** Concurrency comes from loci + the
   bus + per-locus thread *placement* declared in `main`'s
   `placement { }` block (F.31): `placement { gateway:
@@ -180,6 +208,18 @@ Filter these reflexes before they cost you time.
 - **No `trait` / `impl` blocks.** There's `interface I { ... }`
   with structural satisfaction — any locus whose method set is
   a superset satisfies `I`. No `impl I for L`.
+- **A pluggable implementation is an interface-typed param.**
+  `params { router: Router = RouterV1 { }; }` with `interface
+  Router { fn route(code: Int) -> Int; }`; a construction
+  substitutes another (`Gateway { router: RouterV2 { } }`), and
+  the holder owns it. Where the implementation's own type
+  matters (its fields, a method the interface lacks), make the
+  holder generic: `locus Gateway<R> { params { router: R; } }`.
+  There are no perspectives (`perspective`, `serves`,
+  `reperspective` are refused, F.55) and no live swap of a
+  running implementation.
+- **No locus modes.** `mode bulk|harmonic|resolution` is refused
+  (F.61): write the `fn` it compiled as (`fn bulk(...)`).
 - **No parametric collection types** — no `Vec<T>` / `Map<K,V>`
   / `Option<T>` / `Result<T,E>`. Use `@form(vec)` /
   `@form(hashmap)` / `@form(ring_buffer)` on a locus. Errors
@@ -188,17 +228,60 @@ Filter these reflexes before they cost you time.
 - **No closures-as-values.** Function pointers exist (typed
   `fn(T) -> U`); inline closure-with-capture does not.
   Reconstruct context in the callee or route through the bus.
-- **No method syntax on builtins.** `len(s)`, `to_string(n)` —
-  not `s.len()`. User-defined locus / type methods use
-  `obj.method()` normally.
+- **Builtins are not methods.** `len(s)`, `to_string(n)` — not
+  `s.len()`. A locus's methods use `obj.method()` normally; a record
+  type has none.
+- **A `String` slices by byte offset**, clamped: `s[lo..hi]`,
+  `s[lo..]` (to the end), `s[..hi]` (from the start). Write
+  `line[(at + 1)..]`, not `line[(at + 1)..len(line)]`. There is no
+  `s[i]` and no `for c in s`: both are refused (a byte, or a
+  character?). Slice `s[i..(i + 1)]` or read `std::str::byte_at`,
+  and compare the byte with a byte literal, never a bare number:
+  `b'/'` is the `Int` 47 (`std::str::byte_at(v, i) == b'/'`, an arm
+  `b'a' | b'A' -> …`).
+- **Take a text apart with a `for` source**, never a `while
+  len(rest) > 0 { … rest = rest[(sp + 1)..]; }` loop, which copies
+  the rest every turn (quadratic): `for part in std::str::split(s,
+  ",") { … }` (empty parts kept), `for line in std::str::lines(s)`
+  (CRLF stripped, no final empty line), `for w in
+  std::str::words(s)` (ASCII-whitespace runs, no empties). One pass,
+  each part a `String`, `break`/`continue` work, pure. Each also
+  starts an element chain, the same one pass (spelled on the string
+  too: `for line in s.lines()`, `s.words().count()`):
+  `std::str::words(s).filter(len(it) > 2).count()`,
+  `std::str::lines(s).find(std::str::starts_with(it, "#")) or ""`.
+  They are not values: to keep the parts,
+  `std::str::split(s, sep).into(v)` or `std::str::split_into(s, sep,
+  v)` into a `@form(vec)`. For any other scan, `std::str::bytes_view`
+  once and walk it by index.
 - **No printf-style format strings.** `println(a, b, c)`
   concatenates its args. F-strings `f"hello {name}"` interpolate.
+- **String operations are `std::str` functions, callable on the
+  string**: `s.trim()` is `std::str::trim(s)`, and calls chain,
+  `raw.trim().lower()`; the same holds for `Bytes` and `std::bytes`
+  (`b.at(0)`). Only `std::str` / `std::bytes` fns that take the value
+  first are called this way, never your own fns. Split and strip with them,
+  not with offsets: `let (k, v) = std::str::cut(line, "=") or { … };`
+  splits once (`cut_last` at the last `sep`); `trim_prefix(s, "v")` /
+  `trim_suffix` drop an affix if present; `trim_start` / `trim_end`,
+  `last_index_of`, `eq_ignore_case` (ASCII) and `parse_bool` round it
+  out. `contains`, `starts_with` and `ends_with` are also bare.
+- **A `bounded[T; N]` list's operations are its methods**:
+  `msg.tags.push("x") or raise;`, `tags.at(i) or ""`, `tags.set(i, x) or
+  raise;`, `tags.count()`, `tags.clear()`, `tags.truncate(n)`. The free
+  spelling (`push(tags, x)`, `count(tags)`) is refused, naming the method.
+  Writing a local list needs `let mut`; a call's result is read, never
+  written (`names().count()`, not `names().push(x)`).
+- **Embedded program text, SQL or JSON is a block string**: `"""`
+  ending its line, the raw text, `"""` on a line of its own; the
+  closing line's indent is stripped and nothing is escaped
+  (`spec/tokens.md` § Block strings). A one-line regex or path is a
+  raw string, `r"\d+"` (`r#"…"#` when it holds a `"`).
 - **No `return` inside `birth` / `run` / `dissolve` bodies.**
   Factor short-circuit logic into helper free fns.
 - **`fallible(E)` is rejected on substrate-facing surfaces:**
-  lifecycle methods (`birth` / `run` / `dissolve`), mode bodies
-  (`bulk` / `harmonic` / `resolution`), closure-assertion
-  bodies, and bus-subscribed handlers. Those have no caller
+  lifecycle methods (`birth` / `run` / `dissolve`),
+  closure-assertion bodies, and bus-subscribed handlers. Those have no caller
   frame to address the error channel, so a `fallible(E)`
   declaration would describe a contract that can't be
   satisfied. User-declared `fn` members on a locus and free
@@ -216,6 +299,22 @@ Filter these reflexes before they cost you time.
   comments. Statements end with `;`. Newlines are not
   terminators.
 - `let x = 1;` is immutable; `let mut x = 1;` is reassignable.
+- Integers: `Int` is signed 64-bit and wraps on overflow. `U64` is
+  unsigned 64-bit (hashes, counters past 2^63, `uint64` IDs): an
+  integer literal is a `U64` where its place is one (`let n: U64 = 7;`,
+  `x + 1`), and its overflow or division by zero stops the process
+  (`U64::wrapping_*` wrap, `U64::checked_*` fail into an `or`). It never
+  mixes with `Int`: `U64::from_int(n)`, `U64::to_int(x) or ...`.
+  `I32`/`U32`/`I16`/`U16`/`I8`/`U8` are stored at their width (a
+  `bounded[U8; 1024]` is 1024 bytes) and checked the same way. They
+  widen implicitly where nothing is lost (`let n: Int = b;`, `U8` into
+  `U32`), never at an operator (`a + b` of a `U8` and a `U32` is
+  refused: `U32(a)`), and narrow with an `or`: `U8(n) or clamp`. A unit
+  type may count one (`quantity U64 in wei`, `distinct U64`, `U64 {
+  range: 1..65536; }`) and has its arithmetic (spec/units.md § The base).
+  Immutable covers the value too: a field or element write through a
+  `let` (`p.x = 9;`, `xs[0] = 7;`) needs `let mut p` / `let mut xs`;
+  without it the write is an error.
 - Bare struct/locus literals at statement position run
   birth-through-dissolve immediately. `let`-bound literals defer
   dissolve to the binding's scope exit.
@@ -234,7 +333,7 @@ Filter these reflexes before they cost you time.
 
 ## Naming
 
-- Locus, type, perspective, interface: `PascalCase`.
+- Locus, type, interface: `PascalCase`.
 - Method, field, param, free fn: `snake_case`.
 - Constant: `SCREAMING_SNAKE_CASE`.
 - Bus subject (literal form): dot-separated lowercase
@@ -248,6 +347,12 @@ surprises:
 
 - Bus subscriber declared after publisher fired → instantiate
   subscribers first.
+- Process boots, then idles — a handler "never fires", a socket
+  "never opened" → check params order. An inline-on-main child
+  whose `run()` never returns blocks every LATER param from being
+  born (its `birth()` never runs). Declare the keep-alive child
+  last, or place it `pinned` / on a non-`main` pool. `hale check`
+  warns on the provable shape.
 - Topic ref used as expression value → topics aren't values;
   they address bus channels only.
 - `self` outside a method body → you're in a free fn or top
@@ -269,13 +374,14 @@ a rule — `hale check` will tell you in under a second, and its
 diagnostics name the rule and usually the fix.
 
 ```sh
-hale check <file-or-dir>     # the oracle: accepts, or says exactly why
+hale check <file-or-dir>     # the oracle: accepts, or says exactly why (a dir = the whole seed)
 hale build <dir>             # compile to a binary
 hale run <file-or-dir>       # compile + exec
 hale test <dir>              # run *_test.hl files
 hale fmt <path>              # canonical form; zero config
 hale verify <dir>            # like check, but ANY finding fails (CI gate)
 hale doc --stdlib            # every stdlib fn, signature + effect classes
+hale doc --sigs <dir>        # a seed's or vendored package's signatures, no prose
 ```
 
 Iterate against `hale check` until it prints `ok: N file(s)
@@ -306,11 +412,13 @@ fighting the language instead of using it.
    surface).
 4. Write the smallest program that gets one thing working.
    `hale run <file-or-dir>` for fast feedback; `hale build`
-   for the native binary.
+   for the native binary, tuned to this machine's CPU
+   (`--target-cpu portable` for one you ship, such as an image).
 5. Iterate. Before you finish, run `hale fmt <file-or-dir>` —
    canonical form is tool-defined (zero config), so your diff
    touches only the lines you actually changed. Never
-   hand-align columns; fmt collapses them.
+   hand-align columns; fmt collapses them, and breaks a line
+   wider than 100 columns by its shape.
 
 ## Hot-path memory patterns
 
@@ -334,6 +442,17 @@ styleguide §5. `@effects(none: {…})` — with the `@no_block` /
 the diagnostic. And a handler on a `where async_io` locus is
 checked for blocking calls with no annotation at all: the
 placement is the contract.
+
+Reach for `@vectorize` on a numeric kernel fn whose loop must stay
+vectorized (a sum, a dot product, an element-wise map over a
+`bounded` or an array): the build fails at the loop, with LLVM's
+reason, when it stops vectorizing on the target you build for. Keep
+the kernel's loop free of calls with effects, allocations and early
+exits (the check refuses those), and remember a `Float` sum
+vectorizes on aarch64 but not x86-64. A checked sum of `U32`, `I16`,
+… over a `bounded` (`.map(it * 3).sum(U32(0))`) vectorizes: it is summed
+wide and its overflow reported when the loop ends. It is not checked in dev builds
+or `hale test` (O1).
 
 ## Binding an external C library
 
@@ -371,7 +490,13 @@ down," use the four-piece pattern. Spec reference:
   readable inside method bodies. True from the moment
   `violate` (or any drain trigger) fires until dissolve
   completes. Useful for "don't publish further after we
-  decided to wind down."
+  decided to wind down." You need not read it for a clean
+  stop: on SIGTERM / SIGINT the runtime ends every `run()`
+  loop that does not read it between iterations, wakes every
+  wait, runs the hooks and exits 0. Reading it in `run()`
+  takes the drain into your own hands (`while
+  !self.draining { … }`, then flush); `hale check` warns at a
+  loop of such a `run()` it cannot see stop on it.
 
 The canonical pattern for "catch error and shut this locus
 down" is a closure declaration + a member fn + one `violate`
@@ -387,14 +512,164 @@ Beyond the effect assertions above, all opt-in:
   lifecycle phase may do. `{}` forbids everything; a phase you don't
   mention is unconstrained. That one line is "no dynamic memory after
   initialization".
-- `@secret name: T` on a **parameter** — the value must not reach a
-  publish or a log/file sink.
+- `@sealed` on a **locus** — its `params` are readable and writable
+  only from inside its own methods. Others may still CALL it; they may
+  not touch its state. Loci are otherwise NOT field-encapsulated
+  (`self.child.key` typechecks), so this is the confinement primitive
+  secrets rest on. Opt-in. `hale check --sealable` reports which loci
+  could take it today and what it would cost.
+- `@secret name: T` on a **parameter** — a LINT. It flags a secret
+  reaching a publish or log in the same body; it follows no calls and
+  tracks no aliases, so it is not a containment proof.
+  `hale check --strict-secret` widens the walk and reports
+  `uncertified` where it cannot follow. For a guarantee, confine with
+  `@sealed` and claim over an effect class.
 - `@supervised` on a **locus** — every locus in its subtree must have a
   failure policy in scope.
 - `@unbounded` on a fn or hook — acknowledges an intentional
-  accumulation and silences the unbounded-allocation advisory.
+  accumulation and silences the unbounded-allocation advisory; the
+  growth is not yet understood. `@bounded_by(<name>)` silences the same
+  and names the input that bounds it (`@bounded_by(record)`,
+  `@bounded_by(open_requests)`); prefer it when you know. One or the
+  other, not both.
 - `@form(lru_cache)` joins `vec` / `hashmap` / `ring_buffer` as a
-  cap-bounded collection shape.
+  cap-bounded collection shape; `remove(k)` takes an entry out, and an
+  `fn on_evict(k, v)` on the locus runs for each entry it evicts.
+- `@form(heap)` is the priority queue: `capacity { heap jobs of Job
+  ordered_by min priority; }` (or `max`), with `push`, `pop`, `peek`,
+  `len`, `is_empty`, `clear`. A `@form(vec)` also has `clear()` and
+  `truncate(n)` for a scratch list reused per message.
+
+## Architecture as law (claims, constitutions, fleets)
+
+A `main locus` may carry a `claims { }` block: named sentences over
+the assembled program graph, checked by `hale check` as ERRORS, zero
+runtime cost. Groups are checked vocabulary (misspelling = error;
+empty group = error unless `may_be_empty`).
+
+```hale
+group workers = { delta::* };
+main locus App {
+    claims {
+        isolated:    forbid reaches(workers, gamma_wing);
+        consumed:    require subscribes(some workers, topic t::Tasks);
+        one_writer:  count publishers(topic t::Tasks) == 1;
+    }
+}
+```
+
+When a claim fails, the compiler returns a WITNESS — the exact path,
+in your spelling. Treat it as the next task: remove the edge, route
+through a gate, or change the law (a categorically different edit).
+Unknown means violation: an unresolvable call on a forbidden path
+refuses certification rather than counting as nothing.
+
+Two verbs quantify over the whole closed world rather than a path:
+
+```hale
+claims {
+    confined:   require sealed(all vaults);
+    attributed: require attributed(all syscall);
+}
+```
+
+`require sealed(all G)` — every locus in `G` is `@sealed`, so an
+unsealed member is a build error. `require attributed(all C)` — every
+fn that DIRECTLY performs built-in class `C` carries a user-declared
+class, so every boundary crossing names a purpose. That is orthogonal
+to `forbid reaches(app, effects(syscall)) avoiding gate`, which
+constrains WHERE the crossing happens and says nothing about what it
+is for. Neither implies the other.
+
+**Secrets** are the worked case, and they need no new analysis:
+confine the material to a `@sealed` locus that loads it in `birth`,
+classify the one privileged method, state the law.
+
+```hale
+@sealed locus Signer {
+    params { key: Bytes; }
+    @effects(is: { secret_use })
+    fn sign(m: Bytes) -> Signature { … }
+}
+
+claims {
+    no_plugin_secrets: forbid reaches(plugins, effects(secret_use));
+    one_op_per_request: bound secret_use <= 1 on paths from handlers;
+}
+```
+
+`secret_use` is a compiler built-in; every built-in effect name is
+reserved, so `effect secret_use;` is an error. `std::secret::Signer`
+and `Credential` ship this shape: they take the NAME of a source
+(`env_var:` / `key_file:`), never the bytes, so no line of your code
+holds the material. That is CONFINEMENT, not information flow — a
+value derived from the key is not tracked.
+
+Shared law goes in a `constitution NAME { … }` (top level), adopted
+per entrypoint with `adopt NAME;` inside `claims { }`. Composition
+is union only — a stricter rule is a second named claim; weakening
+is unexpressible. `[environments]` in `hale.toml` binds constitutions
+per deployment target; `hale check --matrix` proves every
+(entrypoint × environment) pair.
+
+Multi-binary law lives one tier up: `hale check <app>
+--dump-topology=<f.json>` emits a byte-reproducible artifact per
+application; a fleet seed's `fleet locus NAME { params placement
+bindings claims }` names deployed INSTANCES (other seeds' mains), their
+default hosts, the topics that wire them and the law across them;
+`hale fleet check <seed>` derives the routes, composes the artifacts
+and proves cross-binary claims. Only a fleet's binding creates a fleet
+edge — matching topic declarations alone connect nothing. `hale fleet
+sign/keygen` + `[fleet_trust]` pin the rows a deployment admits
+(strict when declared); `hale deploy render <seed> --placement <file>`
+renders one description per host; `hale fleet export` writes the rows
+as the old plan JSON, which nothing reads.
+
+## Enum names
+
+Never hand-write an enum's name or parse function. For every enum `E`
+the compiler writes `E::name(v) -> String`, `E::parse(s) -> E
+fallible(ParseError)` (`kind: "unknown_variant"`), `E::variants` (a
+value, `[E; N]` in declaration order, no parentheses) and `E::index(v)
+-> Int`:
+
+```hale
+type Lifecycle = enum { Active, Archived };
+let l = Lifecycle::parse(row_status) or Lifecycle::Active;
+```
+
+The name is the variant's one external name, the same one the JSON
+codecs use: its `json:` tag's key, else its enum's `@wire_case(snake |
+screaming_snake | kebab | lower)` spelling, else the declared name. So
+declare variants in the style guide's case and put `@wire_case(snake)` on
+the enum when the wire wants `in_progress`. With a catch-all
+(``Other(String) `json:",other"` ``) `parse` cannot fail. `parse` and
+`variants` need payload-free variants and are refused on an enum with
+payloads; `name` and `index` ignore payloads. `println` still renders
+`Lifecycle::Archived`.
+
+## How a value reads: `@display`
+
+Never write a `fn describe(x: T) -> String` that callers must remember
+to use, and never hand-format a record at every print site. Declare the
+text on the type, and every `println`, `to_string`, `String + x` and
+f-string uses it:
+
+```hale
+@display("${dollars}.{cents:0>2} {currency}")
+type Money { dollars: Int; cents: Int; currency: String; }
+
+type Side = enum { @display("buy") Buy, @display("other: {0}") Other(String) };
+```
+
+- A template has holes for fields (`{cents:0>2}`, with f-string specs) or,
+  on a variant, its payload positions (`{0}`). It holds no expressions.
+- `@display` goes only on a record that is already printable (no `Bytes`
+  field), or before an enum's variant. It is refused on an enum as a whole,
+  a set, a generic type and a locus.
+- `{x:?}` prints the structural form `Money { dollars: 12, … }`, past every
+  template; use it in logs of internals.
+- `T::display(v)` is the rendering as a function you can pass.
 
 ## Matching
 
@@ -413,6 +688,63 @@ Arms use `->`, not `=>`.
 
 Arms may be blocks. `_` is the catch-all and is required when the
 arms don't cover the domain.
+
+Match on a `String` with string-literal patterns, and put several
+patterns on one arm with `|`. Prefer this to a ladder of
+`if s == "lit"` tests: it names the subject once and has one
+catch-all.
+
+```hale
+return match verb {
+    "assign" | "unassign" -> verb + " <name>",
+    "close" -> "close <name>",
+    _ -> "unknown verb",
+};
+
+return match e {
+    CtlError::Invalid(p) | CtlError::NotFound(p) -> p,
+    CtlError::NotReady(h) -> f"not ready: {h}",
+};
+```
+
+Against a value whose type is an enum, a pattern may name the
+variant with a leading dot: `.Invalid(p)` is `CtlError::Invalid(p)`
+when `e` is a `CtlError`. It works in every pattern position (arms,
+alternatives, `if let`, `let … else`), never as an expression, and is
+refused against anything that is not an enum (a set's member is still
+`Book(b)`):
+
+```hale
+return match e {
+    .Invalid(p) | .NotFound(p) -> p,
+    .NotReady(h) -> f"not ready: {h}",
+};
+```
+
+Every alternative binds the same names at the same types; a guard
+(`p1 | p2 if cond -> …`) covers the whole arm; exhaustiveness counts
+each alternative. `|` is top level only: `E::A(1 | 2)` is refused,
+write `E::A(1) | E::A(2)`. `hale check --warn-string-match` (or `hale
+verify --warn-string-match`) flags three
+or more `if x == "lit"` tests in a row on one string.
+
+When one pattern is the question, use `if let` (an expression with an
+`else`, its names scoped to the first block) or `let … else` (the names
+bound after it; the `else` block must leave with `return`, `fail`,
+`break` or `continue`, and a call such as `std::process::exit` does not
+count):
+
+```hale
+if let Side::Other(raw) = side { self.note_unknown(raw); }
+
+let Outcome::Result(index) = self.head.index(ask) else {
+    return RecordIndex { why: "the head refused the read" };
+};
+```
+
+A plain `let` of a pattern that can fail to match (`let E::A(x) = e;`)
+is refused with "add `else { … }`". There is no `Option`; this is the
+enum form of `or { return …; }`.
 
 ## Hard gotchas (codegen-v0 limits — don't fight these)
 
@@ -444,7 +776,8 @@ restriction, not a style preference.
   `spec/grammar.ebnf`.
 - Stdlib surface: `spec/stdlib.md`.
 - Form library (`@form(vec)`, `@form(hashmap)`,
-  `@form(ring_buffer)`): `spec/forms.md`.
+  `@form(ring_buffer)`, `@form(lru_cache)`, `@form(heap)`):
+  `spec/forms.md`.
 - Memory / capacity slots / projection classes:
   `spec/memory.md`.
 - Per-feature anchor programs (in-tree):
@@ -454,6 +787,8 @@ restriction, not a style preference.
   <https://github.com/hale-lang/pond>. Vendor via
   `hale.toml` → `hale fetch`; import as
   `import "vendor/pond/<lib>" as <alias>;`.
+- Pairing with a person on a habitat (not writing `.hl`):
+  [`agents/operator.md`](./agents/operator.md).
 - Sibling repos: <https://github.com/hale-lang/examples>,
   <https://github.com/hale-lang/bench>.
 

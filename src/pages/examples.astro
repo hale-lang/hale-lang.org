@@ -1,72 +1,76 @@
 ---
 import Base from '../layouts/Base.astro';
-import Field from '../components/Field.astro';
 import ExampleRow from '../components/ExampleRow.astro';
 import { examples } from '../examples/manifest.mjs';
 import captures from '../generated/examples.json';
 
-/*
-  Every row is a pair: the program, and what the compiler says about it.
-  The outputs come from src/generated/examples.json, produced at build time
-  by scripts/capture-examples.mjs invoking the compiler, so nothing here is
-  transcribed by hand and nothing can quietly rot. Everyday programs come
-  first: a visitor should see the programs they would write in Python or
-  Node before the systems the language was named for.
-*/
 const cap = (id: string) => (captures.examples as any)[id] ?? {};
 const fullMods = import.meta.glob('../examples/full/*.mjs', { eager: true });
 const fulls = Object.values(fullMods)
   .map((m: any) => m.full)
   .map((f: any) => ({ ...f, lines: (captures as any).fulls?.[f.slug]?.lines ?? 0 }));
 
-const everyday = examples.filter((e) => e.tier === 'everyday');
 const systems = examples.filter((e) => e.tier !== 'everyday');
+const everyday = examples.filter((e) => e.tier === 'everyday');
 ---
 <Base
   title="Examples"
-  description="Hale programs beside what the compiler says about them: everyday CLIs, JSON, files and HTTP, then systems with keyed topics, causal boundaries, certified hot paths and claims, each with a deliberate break."
+  description="Compiler-checked Hale programs with captured stdout and compile-time refusal diagnostics: keyed topics, zero-allocation hot paths, sealed secrets, architectural claims, HTTP services, and CLI tools."
 >
-  <Field />
-  <section class="wrap page">
-    <div class="page-head">
-      <h1>Programs, and what the compiler says about them</h1>
-      <p class="lede">
-        Each program sits beside a deliberate break. The run output and the
-        compiler's refusal are captured from <code>{captures.hale.split('\n')[0]}</code> at build time, so nothing under a machine label is
-        typed by hand.
+  <main class="max-w-[88rem] mx-auto px-6 sm:px-10 lg:px-12 py-14 lg:py-20">
+    <div class="max-w-2xl">
+      <h1 class="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+        Annotated Examples
+      </h1>
+      <p class="mt-4 text-base sm:text-lg leading-relaxed text-slate-600 dark:text-slate-400">
+        Runnable programs paired with captured execution output and deliberate
+        contract violations caught at build time. Precompiled WebAssembly
+        demos can also run locally in your browser via the{' '}
+        <a
+          href="/play/"
+          class="font-medium text-sky-700 dark:text-sky-400 hover:underline underline-offset-4"
+        >
+          static Wasm runner
+        </a>.
       </p>
     </div>
 
-    <div class="prose wide">
-      <h2 style="margin-top:0">Everyday Hale</h2>
-      <p class="muted">Arguments, files, JSON, HTTP and config. The level you would use Python or Node for.</p>
-    </div>
-    {everyday.map((ex) => <ExampleRow ex={ex} cap={cap(ex.id)} />)}
+    <section class="mt-14">
+      <h2 class="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+        Complete service walkthroughs
+      </h2>
+      <div class="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {fulls.map((f: any) => (
+          <a
+            href={`/examples/${f.slug}`}
+            class="group block rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40 p-6 hover:border-sky-600/50 dark:hover:border-sky-400/50 transition-colors"
+          >
+            <div class="text-xs font-mono text-slate-500">
+              {f.lines ? `${f.lines} lines · ` : ''}{f.file ?? (f.files ?? []).join(', ')}
+            </div>
+            <div class="mt-1.5 text-lg font-semibold text-slate-900 dark:text-slate-100 group-hover:text-sky-700 dark:group-hover:text-sky-400">
+              {f.title} →
+            </div>
+            <p class="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
+              {f.tagline}
+            </p>
+          </a>
+        ))}
+      </div>
+    </section>
 
-    <div class="prose wide" style="margin-top:var(--s12)">
-      <h2 style="margin-top:0">Complete programs</h2>
-      <p class="muted">Whole programs, read top to bottom. The code on each page concatenates to the exact program the build verified.</p>
-    </div>
-    <div class="cards">
-      {fulls.map((f: any) => (
-        <a href={`/examples/${f.slug}`}>
-          <span class="cardfile">{f.lines ? `${f.lines} lines · ` : ''}{f.file ?? (f.files ?? []).join(', ')}</span>
-          <strong>{f.title}</strong>
-          <span>{f.tagline}</span>
-        </a>
-      ))}
-    </div>
+    <section class="mt-20">
+      <h2 class="mb-6 text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+        Concurrency, memory &amp; static proofs
+      </h2>
+      {systems.map((ex) => <ExampleRow ex={ex} cap={cap(ex.id)} />)}
+    </section>
 
-    <div class="prose wide" style="margin-top:var(--s12)">
-      <h2 style="margin-top:0">One guarantee at a time</h2>
-      <p class="muted">The same discipline at snippet scale: the honest version and a one-line break, with the compiler's refusal beside it.</p>
-    </div>
-    {systems.map((ex) => <ExampleRow ex={ex} cap={cap(ex.id)} />)}
-
-    <div class="prose" style="margin-top:var(--s12)">
-      <h2 style="margin-top:0">The whole progression</h2>
-      <p>The browser tour moves from ordinary functions to loci, typed topics, supervision and deployment without changing tools.</p>
-      <div class="actions"><a class="btn btn-primary" href="/playground">Open the playground</a></div>
-    </div>
-  </section>
+    <section class="mt-16">
+      <h2 class="mb-6 text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+        CLI, JSON, HTTP &amp; WebAssembly
+      </h2>
+      {everyday.map((ex) => <ExampleRow ex={ex} cap={cap(ex.id)} />)}
+    </section>
+  </main>
 </Base>

@@ -1,22 +1,24 @@
 {
   "name": "hale-lang.org",
   "type": "module",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "BASE_URL=/ astro dev",
-    "build": "BASE_URL=/ astro build",
-    "preview": "BASE_URL=/ astro preview",
-    "check": "astro check",
+    "dev": "ASTRO_TELEMETRY_DISABLED=1 BASE_URL=/ astro dev",
+    "build": "ASTRO_TELEMETRY_DISABLED=1 BASE_URL=/ astro build",
+    "preview": "ASTRO_TELEMETRY_DISABLED=1 BASE_URL=/ astro preview",
+    "check": "ASTRO_TELEMETRY_DISABLED=1 astro check",
     "check:site": "node scripts/check-site.mjs"
   },
   "dependencies": {
     "@astrojs/sitemap": "^3.7.4",
-    "@astrojs/starlight": "^0.41.7",
     "astro": "^7.2.0"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.10",
+    "@tailwindcss/typography": "^0.5.20",
+    "@tailwindcss/vite": "^4.3.5",
+    "tailwindcss": "^4.3.5",
     "typescript": "^6.0.3"
   }
 }

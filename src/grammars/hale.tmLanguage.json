@@ -2,46 +2,31 @@
   "name": "hale",
   "scopeName": "source.hale",
   "patterns": [
-    {
-      "include": "#comments"
-    },
-    {
-      "include": "#strings"
-    },
-    {
-      "include": "#units"
-    },
-    {
-      "include": "#numbers"
-    },
-    {
-      "include": "#annotations"
-    },
-    {
-      "include": "#lifecycle"
-    },
-    {
-      "include": "#keywords"
-    },
-    {
-      "include": "#types"
-    },
-    {
-      "include": "#constants"
-    },
-    {
-      "include": "#operators"
-    },
-    {
-      "include": "#functions"
-    },
-    {
-      "include": "#identifiers"
-    }
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#annotation-blocks" },
+    { "include": "#annotations" },
+    { "include": "#claim-effect-expr" },
+    { "include": "#units" },
+    { "include": "#numbers" },
+    { "include": "#namespaces" },
+    { "include": "#property-labels" },
+    { "include": "#lifecycle" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#constants" },
+    { "include": "#operators" },
+    { "include": "#functions" },
+    { "include": "#punctuation" },
+    { "include": "#identifiers" }
   ],
   "repository": {
     "comments": {
       "patterns": [
+        {
+          "name": "comment.line.documentation.hale",
+          "match": "///.*$"
+        },
         {
           "name": "comment.line.double-slash.hale",
           "match": "//.*$"
@@ -55,6 +40,15 @@
     },
     "strings": {
       "patterns": [
+        {
+          "name": "string.quoted.triple.hale",
+          "begin": "\"\"\"+",
+          "end": "\"\"\"+"
+        },
+        {
+          "name": "string.quoted.byte-char.hale",
+          "match": "b'(?:\\\\x[0-9a-fA-F]{2}|\\\\.|[^'\\\\])'"
+        },
         {
           "name": "string.quoted.bytes.hale",
           "begin": "b\"",
@@ -80,12 +74,15 @@
               "begin": "\\{",
               "end": "\\}",
               "patterns": [
-                {
-                  "include": "$self"
-                }
+                { "include": "$self" }
               ]
             }
           ]
+        },
+        {
+          "name": "string.quoted.raw.hale",
+          "begin": "r(#+)\"",
+          "end": "\"\\1"
         },
         {
           "name": "string.quoted.raw.hale",
@@ -107,6 +104,90 @@
           "name": "string.quoted.time.hale",
           "begin": "`",
           "end": "`"
+        }
+      ]
+    },
+    "builtin-effects": {
+      "patterns": [
+        {
+          "name": "support.constant.effect.hale",
+          "match": "\\b(syscall|block|time|entropy|env|ffi|publish|spawn|recursion|alloc|secret_use|stdio|reads|creates|writes|deletes|mutates)\\b"
+        }
+      ]
+    },
+    "annotation-blocks": {
+      "patterns": [
+        {
+          "name": "meta.annotation.block.hale",
+          "begin": "(@(?:effects|phase_effects|budget|form|repo|runs_under|locality|vectorize|bounded_by|rpc|ffi|display|wire_case))(\\()",
+          "beginCaptures": {
+            "1": { "name": "entity.name.function.decorator.hale" },
+            "2": { "name": "punctuation.hale" }
+          },
+          "end": "\\)",
+          "endCaptures": {
+            "0": { "name": "punctuation.hale" }
+          },
+          "patterns": [
+            { "include": "#comments" },
+            { "include": "#strings" },
+            { "include": "#numbers" },
+            {
+              "name": "variable.parameter.annotation.hale",
+              "match": "\\b([a-z_][a-z0-9_]*)\\s*(?=:(?!:))"
+            },
+            {
+              "name": "variable.parameter.annotation.hale",
+              "match": "\\b([a-z_][a-z0-9_]*)\\s*(?==(?!=))"
+            },
+            { "include": "#builtin-effects" },
+            { "include": "#types" },
+            { "include": "#constants" },
+            { "include": "#operators" },
+            { "include": "#punctuation" },
+            { "include": "#identifiers" }
+          ]
+        }
+      ]
+    },
+    "annotations": {
+      "patterns": [
+        {
+          "name": "entity.name.function.decorator.hale",
+          "match": "@[A-Za-z_][A-Za-z0-9_]*\\b"
+        }
+      ]
+    },
+    "claim-effect-expr": {
+      "patterns": [
+        {
+          "name": "meta.claim.effects.hale",
+          "begin": "\\b(effects|attributed)(\\()",
+          "beginCaptures": {
+            "1": { "name": "keyword.other.claims.hale" },
+            "2": { "name": "punctuation.hale" }
+          },
+          "end": "\\)",
+          "endCaptures": {
+            "0": { "name": "punctuation.hale" }
+          },
+          "patterns": [
+            {
+              "name": "keyword.other.claims.hale",
+              "match": "\\b(all|some)\\b"
+            },
+            { "include": "#builtin-effects" },
+            { "include": "#types" },
+            { "include": "#punctuation" },
+            { "include": "#identifiers" }
+          ]
+        },
+        {
+          "match": "\\b(bound)\\s+(syscall|block|time|entropy|env|ffi|publish|spawn|recursion|alloc|secret_use|stdio)\\b",
+          "captures": {
+            "1": { "name": "keyword.other.claims.hale" },
+            "2": { "name": "support.constant.effect.hale" }
+          }
         }
       ]
     },
@@ -136,9 +217,7 @@
           "name": "constant.numeric.quantity.hale",
           "match": "\\b[0-9][0-9_]*([A-Za-z][A-Za-z0-9_]*)\\b",
           "captures": {
-            "1": {
-              "name": "entity.name.type.unit.hale"
-            }
+            "1": { "name": "entity.name.type.unit.hale" }
           }
         },
         {
@@ -153,108 +232,80 @@
           "name": "meta.declaration.unit.hale",
           "begin": "^\\s*(unit)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=[=;])",
           "beginCaptures": {
-            "1": {
-              "name": "storage.type.declaration.hale"
-            },
-            "2": {
-              "name": "entity.name.type.unit.hale"
-            }
+            "1": { "name": "storage.type.declaration.hale" },
+            "2": { "name": "entity.name.type.unit.hale" }
           },
           "end": ";",
+          "endCaptures": {
+            "0": { "name": "punctuation.hale" }
+          },
           "patterns": [
-            {
-              "include": "#comments"
-            },
-            {
-              "include": "#numbers"
-            },
+            { "include": "#comments" },
+            { "include": "#numbers" },
             {
               "name": "entity.name.type.unit.hale",
               "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b"
             },
-            {
-              "include": "#operators"
-            }
+            { "include": "#operators" }
           ]
         },
         {
           "match": "\\b([A-Z][A-Za-z0-9_]*)\\s+(in)\\s+(?:([0-9][0-9_]*)\\s*)?([A-Za-z_][A-Za-z0-9_]*)\\b",
           "captures": {
-            "1": {
-              "patterns": [
-                {
-                  "include": "#types"
-                }
-              ]
-            },
-            "2": {
-              "name": "keyword.control.flow.hale"
-            },
-            "3": {
-              "name": "constant.numeric.integer.hale"
-            },
-            "4": {
-              "name": "entity.name.type.unit.hale"
-            }
+            "1": { "patterns": [{ "include": "#types" }] },
+            "2": { "name": "keyword.control.flow.hale" },
+            "3": { "name": "constant.numeric.integer.hale" },
+            "4": { "name": "entity.name.type.unit.hale" }
           }
         },
         {
           "match": "\\b(origin)\\s*(:)\\s*(-?)\\s*([0-9][0-9_]*)\\s*([A-Za-z_][A-Za-z0-9_]*)\\b",
           "captures": {
-            "1": {
-              "name": "keyword.other.unit.hale"
-            },
-            "3": {
-              "name": "keyword.operator.hale"
-            },
-            "4": {
-              "name": "constant.numeric.integer.hale"
-            },
-            "5": {
-              "name": "entity.name.type.unit.hale"
-            }
+            "1": { "name": "keyword.other.unit.hale" },
+            "2": { "name": "punctuation.hale" },
+            "3": { "name": "keyword.operator.hale" },
+            "4": { "name": "constant.numeric.integer.hale" },
+            "5": { "name": "entity.name.type.unit.hale" }
           }
         },
         {
           "match": "(\\.)(in)(\\()\\s*(?:([0-9][0-9_]*)\\s*)?([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\))",
           "captures": {
-            "2": {
-              "name": "keyword.control.flow.hale"
-            },
-            "4": {
-              "name": "constant.numeric.integer.hale"
-            },
-            "5": {
-              "name": "entity.name.type.unit.hale"
-            }
+            "1": { "name": "punctuation.hale" },
+            "2": { "name": "keyword.control.flow.hale" },
+            "3": { "name": "punctuation.hale" },
+            "4": { "name": "constant.numeric.integer.hale" },
+            "5": { "name": "entity.name.type.unit.hale" }
           }
         },
         {
           "match": "(\\.)(split)(\\()\\s*(?:([0-9][0-9_]*)\\s*)?([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\))",
           "captures": {
-            "2": {
-              "name": "entity.name.function.call.hale"
-            },
-            "4": {
-              "name": "constant.numeric.integer.hale"
-            },
-            "5": {
-              "name": "entity.name.type.unit.hale"
-            }
+            "1": { "name": "punctuation.hale" },
+            "2": { "name": "entity.name.function.call.hale" },
+            "3": { "name": "punctuation.hale" },
+            "4": { "name": "constant.numeric.integer.hale" },
+            "5": { "name": "entity.name.type.unit.hale" }
           }
         }
       ]
     },
-    "annotations": {
+    "namespaces": {
       "patterns": [
         {
-          "name": "meta.annotation.hale",
-          "match": "@[A-Za-z_][A-Za-z0-9_]*\\b",
+          "match": "\\b([a-z_][a-z0-9_]*)(::)",
           "captures": {
-            "0": {
-              "name": "entity.name.function.decorator.hale"
-            }
+            "1": { "name": "entity.name.namespace.hale" },
+            "2": { "name": "punctuation.hale" }
           }
+        }
+      ]
+    },
+    "property-labels": {
+      "patterns": [
+        {
+          "name": "variable.other.property.hale",
+          "match": "\\b(?!(?:round|range|origin)\\b)([a-z_][a-z0-9_]*)\\s*(?=:(?!:))"
         }
       ]
     },
@@ -267,10 +318,6 @@
         {
           "name": "keyword.control.recovery.hale",
           "match": "\\b(restart|restart_in_place|quarantine|reorganize|bubble|violate|terminate)\\b"
-        },
-        {
-          "name": "keyword.control.mode.hale",
-          "match": "\\b(mode|bulk|harmonic|resolution)\\b"
         }
       ]
     },
@@ -278,21 +325,18 @@
       "patterns": [
         {
           "name": "storage.type.declaration.hale",
-          "match": "\\b(locus|type|interface|fn|const|import|topic|ring_layout|main|unit|constitution)\\b"
+          "match": "\\b(locus|type|interface|fn|const|import|topic|ring_layout|target|main|unit|constitution|enum|seam|fleet|principal|rpc|role)\\b"
         },
         {
           "name": "keyword.other.unit.hale",
-          "match": "\\b(quantity|point|distinct)\\b"
+          "match": "\\b(quantity|point|distinct|clearable)\\b"
         },
         {
           "match": "\\b(round)\\s*(:)\\s*(floor|ceil|trunc|half_even|half_up)\\b",
           "captures": {
-            "1": {
-              "name": "keyword.other.unit.hale"
-            },
-            "3": {
-              "name": "keyword.other.policy.hale"
-            }
+            "1": { "name": "keyword.other.unit.hale" },
+            "2": { "name": "punctuation.hale" },
+            "3": { "name": "keyword.other.policy.hale" }
           }
         },
         {
@@ -300,19 +344,15 @@
           "match": "\\b(range|round|origin)(?=\\s*:(?!:))"
         },
         {
-          "match": "\\b(or)\\s+(floor|ceil|trunc|half_even|half_up|clamp|wrap)\\b",
+          "match": "\\b(or)\\s+(floor|ceil|trunc|half_even|half_up|clamp|wrap|end)\\b",
           "captures": {
-            "1": {
-              "name": "keyword.control.fallible.hale"
-            },
-            "2": {
-              "name": "keyword.other.policy.hale"
-            }
+            "1": { "name": "keyword.control.fallible.hale" },
+            "2": { "name": "keyword.other.policy.hale" }
           }
         },
         {
           "name": "keyword.other.api.hale",
-          "match": "\\b(api|gated|includes|on_unauthorized|on_full|refuse|watch_bound|on_watch_full)\\b"
+          "match": "\\b(api|requires|includes|on_full|refuse|status)\\b"
         },
         {
           "name": "storage.type.declaration.claims.hale",
@@ -320,19 +360,19 @@
         },
         {
           "name": "keyword.other.claims.hale",
-          "match": "\\b(claims|forbid|reaches|via|during|avoiding|edges|bound|require|cover|count|seed|subscribes|publishes|publishers|subscribers|subscribed_by|some|paths|from|may_be_empty|effects|adopt|extends)\\b"
+          "match": "\\b(claims|forbid|reaches|builds|flows|args|listens|loopback|except|program|via|during|avoiding|edges|bound|require|cover|count|seed|subscribes|publishes|publishers|subscribers|subscribed_by|some|paths|from|may_be_empty|effects|adopt|extends|only|sealed|attributed|separate_domains|all|always|eventually|before|concurrent|invariant|under|fair|decreases|conserves|across|keys|delivered_to|exactly_one|session|no_silent_loss|holds|and|at|published|pending|delivered|sending|tokens|born|ran|ended|deliver|teardown|ensures|preserves|refines|equivalent|theorem|noninterference|constant_time|linearizable|terminates|deadlock_free|step_bound|deadline)\\b"
         },
         {
           "name": "keyword.other.member.hale",
-          "match": "\\b(params|contract|bus|capacity|bindings|placement|closure|as_parent_for|indexed_by|birth_check)\\b"
+          "match": "\\b(params|contract|bus|capacity|bindings|placement|closure|as_parent_for|indexed_by|ordered_by|birth_check)\\b"
         },
         {
           "name": "keyword.other.bus.hale",
-          "match": "\\b(subscribe|publish|expose|consume|inferred|keyed_by|on_unmatched|payload|subject|on_overflow|block|drop|slot_count|shm_ring|unix|role|listen|connect)\\b"
+          "match": "\\b(subscribe|publish|expose|consume|inferred|keyed_by|on_unmatched|payload|subject|on_overflow|block|drop|slot_count|shm_ring|unix|listen|connect)\\b"
         },
         {
           "name": "keyword.other.placement.hale",
-          "match": "\\b(cooperative|pinned|pool|core|cores|heap|projection|rich|chunked|recognition|tier|capacity|topology|node|l3|reserve|replicas|fixed_cell|shared_slab|spillover|summary_only|cap|inline|intra_process|intra_machine|cross_machine|zero_copy)\\b"
+          "match": "\\b(cooperative|pinned|pool|core|cores|heap|projection|rich|chunked|recognition|tier|capacity|topology|node|l3|reserve|replicas|host|fixed_cell|shared_slab|spillover|summary_only|cap|inline|intra_process|intra_machine|cross_machine|zero_copy)\\b"
         },
         {
           "name": "keyword.other.closure.hale",
@@ -360,7 +400,7 @@
       "patterns": [
         {
           "name": "support.type.primitive.hale",
-          "match": "\\b(Int|Uint|Float|Decimal|String|Bool|Time|Duration|Bytes|BytesView|BytesMut|StringView)\\b"
+          "match": "\\b(Int|U64|I32|U32|I16|U16|I8|U8|U256|I256|Float|Decimal|String|StringView|Bool|Time|Duration|Bytes|BytesView|BytesMut|bounded)\\b"
         },
         {
           "name": "entity.name.type.hale",
@@ -395,8 +435,12 @@
           "match": "->|=>"
         },
         {
+          "name": "punctuation.hale",
+          "match": "::"
+        },
+        {
           "name": "keyword.operator.hale",
-          "match": "(==|!=|<=|>=|&&|\\|\\||[-+*/%<>=!&|^~])"
+          "match": "(\\.\\.=|\\.\\.|==|!=|<=|>=|&&|\\|\\||[-+*/%<>=!&|^~?])"
         }
       ]
     },
@@ -404,7 +448,15 @@
       "patterns": [
         {
           "name": "entity.name.function.call.hale",
-          "match": "\\b([a-z_][A-Za-z0-9_]*)\\s*(?=\\()"
+          "match": "\\b([a-z_][a-z0-9_]*)\\s*(?=\\()"
+        }
+      ]
+    },
+    "punctuation": {
+      "patterns": [
+        {
+          "name": "punctuation.hale",
+          "match": "[{}\\[\\]();,.:]"
         }
       ]
     },
@@ -412,7 +464,7 @@
       "patterns": [
         {
           "name": "variable.other.hale",
-          "match": "\\b[a-z_][A-Za-z0-9_]*\\b"
+          "match": "\\b[a-z_][a-z0-9_]*\\b"
         }
       ]
     }

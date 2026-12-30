@@ -1,36 +1,23 @@
 ---
-import Logo from './Logo.astro';
-// The long tail the header omits. Labels are one word wherever the
-// destination allows it; `Semantic model` keeps its qualifier because
-// `Model` is a different page beside it.
-const cols = [
-  { h: 'Start', links: [['Install', '/docs/getting-started/install'], ['Keys', '/keys'], ['Guide', '/docs'], ['Playground', '/playground']] },
-  { h: 'Understand', links: [['Glossary', '/glossary'], ['Model', '/model'], ['Proof', '/proof'], ['Articles', '/articles'], ['Design', '/docs/the-design'], ['DNA', '/dna']] },
-  { h: 'Reference', links: [['Language', '/features'], ['Spec', '/docs/reference'], ['Semantic model', '/docs/the-model'], ['Stdlib', '/docs/spec/stdlib'], ['Toolchain', '/tooling']] },
-  { h: 'Project', links: [['Community', '/community'], ['Discord', 'https://discord.gg/tDKZM8s3Qm'], ['GitHub', 'https://github.com/hale-lang'], ['Text-only', '/text'], ['llms.txt', '/llms.txt']] },
-];
+import release from '../generated/release.json';
 ---
-<footer class="foot">
-  <div class="wrap">
-    <div class="foot-grid">
-      <div>
-        <a class="brand" href="/"><Logo /> hale</a>
-        <p class="foot-note">
-          Hale is open source under Apache-2.0, built on LLVM 18. The
-          compiler checks the structure it can see and reports where it
-          could not see.
-        </p>
-      </div>
-      {cols.map((c) => (
-        <div class="links">
-          <h5>{c.h}</h5>
-          {c.links.map(([label, href]) => <a href={href}>{label}</a>)}
-        </div>
-      ))}
+<footer class="mt-auto border-t border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#0c1017]">
+  <div class="max-w-[88rem] mx-auto px-6 sm:px-10 lg:px-12 py-10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-sm text-slate-500 dark:text-slate-400">
+    <div class="flex items-center gap-2">
+      <img src="/favicon.svg" alt="" width="18" height="18" class="w-4.5 h-4.5 opacity-80" />
+      <span>
+        <span class="font-mono font-medium text-slate-700 dark:text-slate-300">hale v{release.version}</span>
+        {' '}· Apache-2.0 · LLVM 18
+      </span>
     </div>
-    <div class="colophon">
-      <span>Hale is open source. © {new Date().getFullYear()} the Hale authors.</span>
-      <span>Set in Space Grotesk, IBM Plex Sans, and JetBrains Mono. Also available as <a href="/text">plain text</a>.</span>
-    </div>
+
+    <nav class="flex flex-wrap items-center gap-x-6 gap-y-2" aria-label="Footer">
+      <a href="/docs" class="hover:text-slate-900 dark:hover:text-slate-100 transition-colors">Docs</a>
+      <a href="/examples" class="hover:text-slate-900 dark:hover:text-slate-100 transition-colors">Examples</a>
+      <a href="/packages" class="hover:text-slate-900 dark:hover:text-slate-100 transition-colors">Packages</a>
+      <a href="/install" class="hover:text-slate-900 dark:hover:text-slate-100 transition-colors">Install</a>
+      <a href="/llms.txt" class="hover:text-slate-900 dark:hover:text-slate-100 transition-colors">llms.txt</a>
+      <a href="https://github.com/hale-lang/hale" class="hover:text-slate-900 dark:hover:text-slate-100 transition-colors">GitHub</a>
+    </nav>
   </div>
 </footer>

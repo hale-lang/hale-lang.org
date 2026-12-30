@@ -1,11 +1,9 @@
-# Playground compile service
+# Playground compile service (retired)
 
-**Status: OFFLINE.** `play.hale-lang.org` answers 404, so `/playground` iframes the
-precompiled example gallery (`/play/`) until the service is back. When live, it served
-an editable buffer with a Run button — so this service is compiling source
-submitted by anyone on the internet. It runs containerized, with the limits in
-[Containment](#containment) below. The sections after that were written before
-any of this was deployed and are corrected inline.
+**Status: OFFLINE.** The `play.hale-lang.org` compile server has been retired and taken
+offline; `/playground` on `hale-lang.org` redirects to `/examples`, and `/play/` serves
+only static precompiled `.wasm` builds locally in the browser with no backend service.
+The source below is kept in-tree for local development or reference.
 
 Hale has no interpreter — `hale run` compiles through LLVM — so arbitrary
 client-side execution isn't possible. This service compiles untrusted source to

@@ -33,7 +33,7 @@ AGENTS_SRC="$(dirname "$SPEC")/AGENTS.md"
 mkdir -p "$AGENTOUT"
 
 # Ordered reading sequence for the spec (high-signal first).
-SPEC_ORDER="styleguide semantics types memory runtime forms tokens precedence projects packages stdlib ffi verification testing design-rationale"
+SPEC_ORDER="styleguide semantics types units memory runtime model forms api tokens precedence projects packages stdlib crypto ffi verification testing glossary design-rationale"
 
 sep() {  # sep "Title" "source/path"
   printf '\n%s\n## %s\n## source: %s\n%s\n\n' \

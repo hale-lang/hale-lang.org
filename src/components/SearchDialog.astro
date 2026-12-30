@@ -1,0 +1,132 @@
+<dialog
+  id="search-dialog"
+  aria-label="Search documentation"
+  class="backdrop:bg-slate-950/45 backdrop:backdrop-blur-xs mx-auto mt-[10vh] w-[calc(100%-2rem)] max-w-xl rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-0 text-slate-900 dark:text-slate-100 shadow-2xl"
+>
+  <div class="flex items-center gap-3 border-b border-slate-200 dark:border-slate-800 px-4 py-3">
+    <input
+      type="search"
+      id="search-input"
+      placeholder="Search documentation…"
+      autocomplete="off"
+      spellcheck="false"
+      class="flex-1 bg-transparent text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
+    />
+    <button type="button" class="copy-btn" id="close-search">esc</button>
+  </div>
+  <ul id="search-results" class="max-h-[60vh] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/70 p-2"></ul>
+</dialog>
+
+<script>
+  interface SearchEntry {
+    title: string;
+    href: string;
+    section: string;
+    description: string;
+    headings: string[];
+  }
+
+  const dialog = document.getElementById('search-dialog') as HTMLDialogElement | null;
+  const input = document.getElementById('search-input') as HTMLInputElement | null;
+  const list = document.getElementById('search-results') as HTMLUListElement | null;
+  const openBtn = document.getElementById('open-search');
+  const closeBtn = document.getElementById('close-search');
+
+  let indexPromise: Promise<SearchEntry[]> | null = null;
+
+  function loadIndex(): Promise<SearchEntry[]> {
+    if (!indexPromise) {
+      indexPromise = fetch('/docs/search.json')
+        .then((r) => r.json())
+        .catch(() => []);
+    }
+    return indexPromise;
+  }
+
+  function escHtml(s: string): string {
+    return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] || c));
+  }
+
+  async function renderResults(query: string) {
+    if (!list) return;
+    const entries = await loadIndex();
+    const q = query.trim().toLowerCase();
+    const terms = q.split(/\s+/).filter(Boolean);
+
+    let scored: { entry: SearchEntry; score: number }[] = [];
+    if (!terms.length) {
+      scored = entries.slice(0, 14).map((entry) => ({ entry, score: 1 }));
+    } else {
+      for (const entry of entries) {
+        const titleL = entry.title.toLowerCase();
+        const descL = entry.description.toLowerCase();
+        const headL = entry.headings.join(' ').toLowerCase();
+        const hrefL = entry.href.toLowerCase();
+        let score = 0;
+        let allMatch = true;
+        for (const t of terms) {
+          let s = 0;
+          if (titleL === t) s += 40;
+          else if (titleL.includes(t)) s += 20;
+          if (hrefL.includes(t)) s += 12;
+          if (headL.includes(t)) s += 8;
+          if (descL.includes(t)) s += 4;
+          if (s === 0) {
+            allMatch = false;
+            break;
+          }
+          score += s;
+        }
+        if (allMatch) scored.push({ entry, score });
+      }
+      scored.sort((a, b) => b.score - a.score);
+    }
+
+    const top = scored.slice(0, 16);
+    if (!top.length) {
+      list.innerHTML = `<li class="px-3 py-6 text-center text-sm text-slate-500">No matching chapters for "${escHtml(query)}".</li>`;
+      return;
+    }
+    list.innerHTML = top
+      .map(
+        ({ entry }) => `
+      <li>
+        <a href="${escHtml(entry.href)}" class="block rounded-lg px-3 py-2.5 hover:bg-slate-100/80 dark:hover:bg-slate-800/70 transition-colors">
+          <div class="flex items-center justify-between gap-3">
+            <span class="text-sm font-medium text-slate-900 dark:text-slate-100">${escHtml(entry.title)}</span>
+            <span class="font-mono text-[0.7rem] text-slate-400 shrink-0">${escHtml(entry.section)}</span>
+          </div>
+          ${entry.description ? `<div class="mt-0.5 text-xs text-slate-500 dark:text-slate-400 line-clamp-1">${escHtml(entry.description)}</div>` : ''}
+        </a>
+      </li>`
+      )
+      .join('');
+  }
+
+  function openSearch() {
+    if (!dialog || !input) return;
+    if (!dialog.open) dialog.showModal();
+    input.focus();
+    input.select();
+    renderResults(input.value);
+  }
+
+  openBtn?.addEventListener('click', openSearch);
+  closeBtn?.addEventListener('click', () => dialog?.close());
+  dialog?.addEventListener('click', (e) => {
+    if (e.target === dialog) dialog.close();
+  });
+  input?.addEventListener('input', () => renderResults(input.value));
+
+  document.addEventListener('keydown', (e) => {
+    const tag = (document.activeElement as HTMLElement | null)?.tagName;
+    const editable = tag === 'INPUT' || tag === 'TEXTAREA' || (document.activeElement as HTMLElement | null)?.isContentEditable;
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      openSearch();
+    } else if (!editable && e.key === '/') {
+      e.preventDefault();
+      openSearch();
+    }
+  });
+</script>

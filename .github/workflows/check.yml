@@ -81,7 +81,4 @@ jobs:
       - name: Installer verification
         run: HALE_REPO="$PWD/_hale" scripts/test-install.sh --bash32
 
-      # Non-blocking: 45 pre-existing type errors in the tree. Reported so
-      # the count is visible on every PR and cannot quietly grow.
       - run: npx astro check
-        continue-on-error: true

@@ -1,33 +1,28 @@
-# Hale
+# Hale Programming Language
 
-> Hale is a general-purpose programming language with one structural
-> construct, the locus, that holds its shape at every scale: a value, a component, a
-> service, an application, a fleet of running binaries. Going down, a locus
-> contains loci; going up, loci compose into an application, and the recursion
-> continues past the process boundary into a deployment plan built from the same
-> parts. Wherever a scale closes, the compiler certifies it: effect classes and
-> budgets at a function, named claims over an assembled application, one
-> constitution proven in every environment that adopts it, and cross-binary law
-> over a signed fleet. Memory safety comes from the structure rather than a
-> garbage collector or a borrow checker. A locus owns a region, freed wholesale
-> when it dissolves. The surface (ASCII-only, names not symbols, explicit
-> commitments, a small pattern catalog) reads and writes fluently for humans and
-> LLMs alike.
+> Native code. No GC. No borrow checker. Automatic Lean 4 proofs. Hale combines hierarchical bump-arena ownership (`locus`), typed pub/sub channels (`topic`), exact rational physical/monetary units (`unit`, `quantity`, `point`), two-channel error handling (`fallible(E)` + `or` and `closure` + `on_failure`), and compile-time architectural + Lean 4 machine-code verification (`@effects`, `@budget`, `claims`, `hale verify --lean --lean-artifact`).
 
-## Start here
+## Documentation
 
-- [The model](https://hale-lang.org/model): the structure, and why one shape holds at every scale.
-- [Proof](https://hale-lang.org/proof): what the compiler certifies, and the witness it returns.
-- [The guide](https://hale-lang.org/docs): a level-by-level tour, from scripts to systems.
-- [Install](https://hale-lang.org/docs/getting-started/install): get the toolchain.
+- [Overview & Mental Model](https://hale-lang.org/docs): Execution model, ownership tree, memory regions, typed bus, and Lean 4 proof pipeline.
+- [Quickstart & First Service](https://hale-lang.org/docs/quickstart): Installing `hale`, project layout, single-file tools, and growing a sharded multi-locus service.
+- [Language Tour](https://hale-lang.org/docs/tour): Syntax walkthrough for systems engineers.
+- [Types, Records & Enums](https://hale-lang.org/docs/types): Scalars, checked widths, wire tags, enums, pattern matching, interfaces, and generics.
+- [Functions, Control Flow & Fallible](https://hale-lang.org/docs/control-and-errors): Mandatory `or` error handling, propagation, and control flow.
+- [Collections & `@form` Containers](https://hale-lang.org/docs/collections): Inline `bounded[T; N]` vs. specialized `@form` arena containers and `@soa`.
+- [Units, Quantities & Decimal](https://hale-lang.org/docs/units): Rational unit equations, affine `point` types, explicit narrowing rounding, and `Decimal<S>`.
+- [Loci, Memory, Bus & Concurrency](https://hale-lang.org/docs/loci): Ownership lifecycle, [Hierarchical Region Memory](https://hale-lang.org/docs/memory), [Typed Bus](https://hale-lang.org/docs/bus), and [Placement & Fleets](https://hale-lang.org/docs/concurrency).
+- [Effects, Claims & Lean 4 Proofs](https://hale-lang.org/docs/claims): [Effects & Budgets](https://hale-lang.org/docs/effects), topology/dataflow/temporal claims, and [Functional Specs & Lean 4 Proofs](https://hale-lang.org/docs/lean-proofs).
+- [Stdlib, FFI/Wasm, Replay & CLI](https://hale-lang.org/docs/stdlib): [C FFI & WebAssembly](https://hale-lang.org/docs/ffi-and-wasm), [Deterministic Replay](https://hale-lang.org/docs/replay), [CLI Reference](https://hale-lang.org/docs/cli), and [Syntax & Decorators](https://hale-lang.org/docs/reference).
 
-## For agents and LLMs
+## Examples, Packages & Toolchain
 
-- [Tooling](https://hale-lang.org/tooling): LSP, MCP server, context packs, machine-readable docs.
-- [Context pack](https://hale-lang.org/hale-context.txt): single-file spec + styleguide + gotchas, tuned for context windows.
-- [llms-full.txt](https://hale-lang.org/llms-full.txt): the concatenated documentation corpus.
+- [Annotated Examples](https://hale-lang.org/examples): Compiler-checked programs with live stdout and `hale check` refusal diagnostics.
+- [Packages (`pond`)](https://hale-lang.org/packages): Git-vendored `hale.toml` / `hale.lock` workflow and contributed library catalogue.
+- [Install](https://hale-lang.org/install): Prebuilt Linux/macOS binaries, static `musl` cross-compilation, `wasm32`, and source build instructions.
 
-## Ecosystem
+## Machine-Readable Context Packs
 
-- [pond packages](https://hale-lang.org/packages): the "non-std stdlib".
-- [Playground](https://hale-lang.org/playground): edit, check, run in the browser.
+- [Full Context Pack](https://hale-lang.org/hale-context.txt): Canonical authoring rules (`AGENTS.md`) + full language corpus.
+- [Slim Context Pack](https://hale-lang.org/hale-context-slim.txt): Authoring rules + style guide + lexical tokens.
+- [Full Corpus (`llms-full.txt`)](https://hale-lang.org/llms-full.txt): Concatenated language reference corpus.

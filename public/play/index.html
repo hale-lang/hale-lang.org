@@ -3,57 +3,193 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hale — run it in your browser</title>
+<title>Hale — Static WebAssembly Examples</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style>
-  :root { color-scheme: dark; }
+  :root {
+    --bg: #ffffff;
+    --bg-subtle: #f6f8fa;
+    --bg-code: #f8f9fb;
+    --fg: #1b1f24;
+    --fg-muted: #4b5563;
+    --fg-subtle: #656d76;
+    --border: #d8dee4;
+    --accent: #006699;
+    --ok: #1a7f37;
+    --err: #cf222e;
+    --kw: #0550ae;
+    --ty: #0f5f4c;
+    --str: #7c3200;
+    --num: #8a4600;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #121417;
+      --bg-subtle: #181b20;
+      --bg-code: #0e1013;
+      --fg: #e6edf3;
+      --fg-muted: #9ca3af;
+      --fg-subtle: #7d8590;
+      --border: #2a2f37;
+      --accent: #58a6ff;
+      --ok: #3fb950;
+      --err: #f85149;
+      --kw: #79c0ff;
+      --ty: #6bc4a6;
+      --str: #d2a878;
+      --num: #e3b341;
+      color-scheme: dark;
+    }
+  }
   * { box-sizing: border-box; }
   body {
-    margin: 0; background: #050914; color: #c8d1e0;
-    font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-    font-size: 14px; line-height: 1.5;
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-size: 14.5px;
+    line-height: 1.55;
   }
-  header { padding: 22px 28px 14px; border-bottom: 1px solid rgba(117,232,255,.13); }
-  header h1 { margin: 0; font-size: 19px; color: #e2e8f4; }
-  header h1 .dot { color: #c5a8ff; }
-  header .sub { color: #8593a9; font-size: 13px; margin-top: 4px; }
-  header .sub b { color: #59f2cf; }
-  .wrap { display: grid; grid-template-columns: 230px 1fr; min-height: calc(100vh - 78px); }
-  nav { border-right: 1px solid rgba(117,232,255,.13); padding: 14px 10px; }
+  code, pre {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  header {
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-subtle);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  header .title {
+    font-weight: 600;
+    font-size: 15px;
+  }
+  header .title a {
+    color: var(--fg);
+    text-decoration: none;
+  }
+  header .sub {
+    color: var(--fg-muted);
+    font-size: 13px;
+  }
+  header .back {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px;
+    color: var(--accent);
+    text-decoration: none;
+  }
+  header .back:hover { text-decoration: underline; }
+  .wrap {
+    display: grid;
+    grid-template-columns: 230px minmax(0, 1fr);
+    min-height: calc(100vh - 50px);
+  }
+  nav {
+    border-right: 1px solid var(--border);
+    background: var(--bg-subtle);
+    padding: 12px 8px;
+  }
   nav .ex {
-    display: block; width: 100%; text-align: left; background: none; border: 0;
-    color: #c8d1e0; font: inherit; padding: 8px 12px; border-radius: 6px; cursor: pointer;
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: none;
+    border: 0;
+    color: var(--fg-muted);
+    font: inherit;
+    font-size: 13.5px;
+    padding: 7px 10px;
+    border-radius: 4px;
+    cursor: pointer;
   }
-  nav .ex:hover { background: #0b1326; }
-  nav .ex.active { background: rgba(117,232,255,.10); color: #e2e8f4; }
-  main { padding: 22px 28px; max-width: 900px; }
-  main h2 { margin: 0 0 6px; font-size: 16px; color: #e2e8f4; }
-  main .blurb { color: #8593a9; font-size: 13px; margin: 0 0 16px; max-width: 70ch; }
+  nav .ex:hover {
+    color: var(--fg);
+    background: rgba(127, 127, 127, 0.08);
+  }
+  nav .ex.active {
+    background: rgba(0, 102, 153, 0.12);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  main {
+    padding: 20px 28px;
+    max-width: 920px;
+  }
+  main h2 {
+    margin: 0 0 6px;
+    font-size: 17px;
+  }
+  main .blurb {
+    color: var(--fg-muted);
+    font-size: 13.5px;
+    margin: 0 0 14px;
+    max-width: 72ch;
+  }
   pre.src {
-    background: #02040a; border: 1px solid rgba(117,232,255,.13); border-radius: 8px;
-    padding: 16px; overflow: auto; margin: 0; white-space: pre; max-height: 46vh;
+    background: var(--bg-code);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 14px 16px;
+    overflow: auto;
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.55;
+    max-height: 46vh;
   }
-  .bar { display: flex; align-items: center; gap: 14px; margin: 16px 0 10px; }
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    margin: 14px 0 10px;
+  }
   button.run {
-    background: linear-gradient(100deg, #e5fcff 0%, #75e8ff 54%, #b8abff 130%); color: #031019; border: 0; border-radius: 6px;
-    padding: 8px 18px; font: inherit; font-weight: 600; cursor: pointer;
+    background: var(--accent);
+    color: #fff;
+    border: 1px solid var(--accent);
+    border-radius: 4px;
+    padding: 6px 14px;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
   }
-  button.run:disabled { opacity: .6; cursor: default; }
-  .note { color: #8593a9; font-size: 12px; }
-  .note a { color: #75e8ff; }
+  .note {
+    color: var(--fg-subtle);
+    font-size: 12.5px;
+  }
+  .note a { color: var(--accent); }
   pre.out {
-    background: #02040a; border: 1px solid rgba(117,232,255,.13); border-radius: 8px;
-    padding: 16px; margin: 0; min-height: 96px; max-height: 34vh; overflow: auto;
-    white-space: pre-wrap; color: #c8d1e0;
+    background: var(--bg-code);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 14px 16px;
+    margin: 0;
+    min-height: 96px;
+    max-height: 34vh;
+    overflow: auto;
+    white-space: pre-wrap;
+    font-size: 13px;
+    color: var(--fg);
   }
-  .ok { color: #59f2cf; }
-  .err { color: #ff8fa5; }
-  .made { color: #8593a9; font-size: 12px; padding: 8px 28px 20px; }
+  @media (max-width: 760px) {
+    .wrap { display: block; }
+    nav { border-right: 0; border-bottom: 1px solid var(--border); display: flex; overflow-x: auto; gap: 4px; }
+    nav .ex { width: auto; white-space: nowrap; }
+  }
 </style>
 </head>
 <body>
   <header>
-    <h1>Hale<span class="dot">.</span> — run it in your browser</h1>
-    <div class="sub">Real Hale, compiled to WebAssembly, running client-side — <b>no install, no server</b>.</div>
+    <div>
+      <span class="title"><a href="/">hale</a> / wasm examples</span>
+      <span class="sub"> — Precompiled static <code>.wasm</code> modules executed locally in your browser (no compile server).</span>
+    </div>
+    <a class="back" href="/examples">← All examples</a>
   </header>
   <div class="wrap">
     <nav id="nav"></nav>
@@ -62,15 +198,12 @@
       <p class="blurb" id="blurb"></p>
       <pre class="src"><code id="src"></code></pre>
       <div class="bar">
-        <button class="run" id="run">▶ Run</button>
-        <span class="note">Runs the compiled <code>.wasm</code>. To edit &amp; recompile,
-          <a href="https://github.com/hale-lang/hale#try-it">install Hale</a>.</span>
+        <button class="run" id="run">Run .wasm</button>
+        <span class="note">Executes prebuilt <code>wasm32</code> output client-side. To edit and compile source, <a href="/install">install the toolchain</a>.</span>
       </div>
       <pre class="out" id="out"></pre>
     </main>
   </div>
-  <div class="made">The UI itself is a Hale <code>@export locus</code> (<code>ui.hl</code>) compiled to wasm;
-    JavaScript here is only the DOM/loader platform it calls through <code>@ffi("js")</code>.</div>
 
 <script type="module">
 const DIST = "./dist";
@@ -78,100 +211,99 @@ const $ = (id) => document.getElementById(id);
 const elNav = $("nav"), elTitle = $("title"), elBlurb = $("blurb");
 const elSrc = $("src"), elOut = $("out"), btn = $("run");
 
-// --- syntax highlighting (display only) ---
-const KW = new Set(("target locus type fn params bus subscribe publish as of birth run drain " +
-  "dissolve accept on_failure mode closure contract perspective let mut if else while for in " +
-  "match return self true false and or").split(" "));
+const KW = new Set(("target locus main fleet type interface fn const import topic seam unit " +
+  "quantity point distinct params bus capacity bindings placement claims subscribe publish as of " +
+  "birth run drain dissolve accept release on_failure closure contract let mut if else while for in " +
+  "match return break continue self true false nil fallible fail or raise discard wait").split(" "));
 const esc = (s) => s.replace(/[&<>]/g, (c) => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;" }[c]));
 function highlight(code) {
-  const re = /(\/\/[^\n]*)|("(?:[^"\\]|\\.)*")|([0-9][0-9_]*(?:\.[0-9]+)?[a-zA-Z]*)|([A-Za-z_][A-Za-z0-9_]*)|([\s\S])/g;
+  const re = /(\/\/[^\n]*)|("(?:[^"\\]|\\.)*")|([0-9][0-9_]*(?:\.[0-9]+)?[a-zA-Z]*)|(@[A-Za-z_][A-Za-z0-9_]*)|([A-Za-z_][A-Za-z0-9_]*)|([\s\S])/g;
   let out = "", m;
   while ((m = re.exec(code))) {
-    if (m[1]) out += `<span style="color:#8593a9">${esc(m[1])}</span>`;
-    else if (m[2]) out += `<span style="color:#ffd28a">${esc(m[2])}</span>`;
-    else if (m[3]) out += `<span style="color:#8eeaff">${esc(m[3])}</span>`;
-    else if (m[4]) {
-      const w = m[4];
-      if (KW.has(w)) out += `<span style="color:#c5a8ff">${w}</span>`;
-      else if (/^[A-Z]/.test(w)) out += `<span style="color:#8eeaff">${esc(w)}</span>`;
+    if (m[1]) out += `<span style="color:var(--fg-subtle)">${esc(m[1])}</span>`;
+    else if (m[2]) out += `<span style="color:var(--str)">${esc(m[2])}</span>`;
+    else if (m[3]) out += `<span style="color:var(--num)">${esc(m[3])}</span>`;
+    else if (m[4]) out += `<span style="color:var(--accent)">${esc(m[4])}</span>`;
+    else if (m[5]) {
+      const w = m[5];
+      if (KW.has(w)) out += `<span style="color:var(--kw)">${w}</span>`;
+      else if (/^[A-Z]/.test(w)) out += `<span style="color:var(--ty)">${esc(w)}</span>`;
       else out += esc(w);
-    } else out += esc(m[5]);
+    } else out += esc(m[6]);
   }
   return out;
 }
 
-// --- example data (what the Hale controller asks the page to render) ---
 const { examples } = await (await fetch(`${DIST}/manifest.json`)).json();
 for (const ex of examples) ex.source = await (await fetch(`${DIST}/${ex.name}.hl`)).text();
 
-// --- example execution: load + run an example's own wasm module ---
 let ui = null, raf = null;
 const realLog = console.log;
-// Host functions an example can call via @ffi("js") (e.g. the matchmaker's clock).
-const host = (h) => ({ now_ms: () => Date.now() });
-const captureOn  = () => { console.log = (...a) => {
-  elOut.textContent += a.join(" ") + "\n"; elOut.scrollTop = elOut.scrollHeight;
+const host = () => ({ now_ms: () => Date.now() });
+const captureOn = () => { console.log = (...a) => {
+  elOut.textContent += a.join(" ") + "\n";
+  elOut.scrollTop = elOut.scrollHeight;
 }; };
 const captureOff = () => { console.log = realLog; };
-function stopLoop() { if (raf) { cancelAnimationFrame(raf); raf = null; } captureOff(); btn.textContent = "▶ Run"; }
+function stopLoop() {
+  if (raf) { cancelAnimationFrame(raf); raf = null; }
+  captureOff();
+  btn.textContent = "Run .wasm";
+}
 
 async function runExample(idx) {
   const ex = examples[idx];
-  elOut.textContent = ""; captureOn();
-  let mod;
-  try { mod = await import(`${DIST}/${ex.name}.mjs`); }
-  catch (e) { captureOff(); elOut.innerHTML = `<span class="err">load error: ${esc(String(e))}</span>`; ui.exports.on_done(); return; }
-
-  if (ex.mode === "loop") {
-    let inst;
-    try { inst = await mod.run(host); }
-    catch (e) { captureOff(); elOut.innerHTML += `<span class="err">${esc(String(e))}</span>`; ui.exports.on_done(); return; }
-    btn.textContent = "■ Stop";
-    let frames = 0; const MAX = 1500;
-    const tick = () => {
-      try { inst.exports[ex.entry || "frame"](); }
-      catch (e) { elOut.innerHTML += `<span class="err">${esc(String(e))}</span>`; stopLoop(); ui.exports.on_done(); return; }
-      if (++frames < MAX) raf = requestAnimationFrame(tick);
-      else { stopLoop(); elOut.innerHTML += '<span class="ok">■ stopped</span>'; ui.exports.on_done(); }
-    };
-    raf = requestAnimationFrame(tick);
-  } else {
-    btn.disabled = true;
-    try { await mod.run(host); elOut.innerHTML += '<span class="ok">✓ done</span>'; }
-    catch (e) { elOut.innerHTML += `<span class="err">${esc(String(e))}</span>`; }
-    finally { captureOff(); btn.disabled = false; ui.exports.on_done(); }
+  elOut.textContent = "";
+  captureOn();
+  try {
+    const mod = await import(`${DIST}/${ex.name}.mjs`);
+    if (ex.mode === "loop") {
+      const inst = await mod.run(host);
+      const tick = inst.exports[ex.entry];
+      btn.textContent = "Stop";
+      const step = () => { tick(); raf = requestAnimationFrame(step); };
+      raf = requestAnimationFrame(step);
+    } else {
+      const t0 = performance.now();
+      await mod.run(host);
+      const dt = (performance.now() - t0).toFixed(1);
+      captureOff();
+      elOut.textContent += `\n[exit 0 · ${dt} ms]`;
+    }
+  } catch (e) {
+    captureOff();
+    elOut.textContent += `\n[trap: ${e?.message ?? e}]`;
   }
 }
 
-// --- DOM/run primitives the Hale @export locus calls via @ffi("js") ---
-const glue = () => ({
-  js_select: (idx) => {
+const ctrl = await import(`${DIST}/ui.mjs`);
+const inst = await ctrl.run(() => ({
+  ui_nav_clear: () => { elNav.innerHTML = ""; },
+  ui_nav_add: (idx, active) => {
     const ex = examples[idx];
-    [...elNav.children].forEach((b, i) => b.classList.toggle("active", i === idx));
+    const b = document.createElement("button");
+    b.className = "ex" + (active ? " active" : "");
+    b.textContent = ex.title;
+    b.onclick = () => { stopLoop(); ui.select(idx); };
+    elNav.appendChild(b);
+  },
+  ui_show_example: (idx) => {
+    const ex = examples[idx];
     elTitle.textContent = ex.title;
     elBlurb.textContent = ex.blurb;
-    elSrc.innerHTML = highlight(ex.source.replace(/\s+$/, ""));
-    elOut.textContent = "";
+    elSrc.innerHTML = highlight(ex.source);
+    elOut.textContent = "// click \"Run .wasm\" to execute";
+    history.replaceState(null, "", `?example=${ex.name}`);
   },
-  js_run:  (idx) => { runExample(idx); },
-  js_stop: ()    => { stopLoop(); },
-});
+  ui_run_example: (idx) => { runExample(idx); },
+}));
+ui = inst.exports;
 
-// --- build the tab list, then hand control to the Hale locus ---
-examples.forEach((ex, i) => {
-  const b = document.createElement("button");
-  b.className = "ex"; b.textContent = ex.title;
-  b.onclick = () => ui.exports.select(BigInt(i));   // Int export args are i64 -> BigInt
-  elNav.appendChild(b);
-});
-ui = await (await import(`${DIST}/ui.mjs`)).run(glue);   // birth() selects index 0
-btn.onclick = () => ui.exports.toggle();
-
-// Optional deep link: /play/?example=<name>
+btn.onclick = () => { if (raf) stopLoop(); else ui.trigger_run(); };
 const want = new URLSearchParams(location.search).get("example");
 const startIdx = Math.max(0, examples.findIndex((e) => e.name === want));
-if (startIdx > 0) ui.exports.select(BigInt(startIdx));
-if (examples[startIdx] && examples[startIdx].mode !== "loop") ui.exports.toggle();  // auto-run if batch
+ui.init(examples.length);
+if (startIdx > 0) ui.select(startIdx);
 </script>
 </body>
 </html>

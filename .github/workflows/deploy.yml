@@ -72,13 +72,7 @@ jobs:
       # for the defect that prompted it.
       - run: node scripts/check-site.mjs --pond _pond
 
-      # Non-blocking for now: the tree carries 45 pre-existing type errors
-      # (implicit `any` in the article/collection pages, and Starlight's
-      # virtual modules having no types outside its own render). None come
-      # from the content gate above. Flip this to a hard failure once that
-      # backlog is cleared — tracked rather than silently dropped.
       - run: npx astro check
-        continue-on-error: true
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

@@ -1,95 +1,163 @@
 ---
 import Base from '../layouts/Base.astro';
-import Field from '../components/Field.astro';
-/*
-  The tiers are pond's own taxonomy (see its README), not a sequence — 4, 6
-  and 7 are unbuilt backlog, so the numbering has gaps on purpose and the
-  note below says so rather than leaving a reader to wonder what Tier 4 was.
+import Hale from '../components/Hale.astro';
 
-  This list is the whole built tree. scripts/check-site.mjs diffs it against
-  the pond checkout's top-level directories, because the previous version of
-  this page silently omitted three packages.
+/*
+  Keep the tier strings in sync with scripts/check-site.mjs, which diffs
+  every listed package prefix against the pond repository on disk.
 */
 const tiers = [
-  ['Tier 0: internals', [
-    ['_util/*', 'intfloat, decimal_float, duration_int, kvpack, rowbuf: shared primitives'],
+  ['Shared internals', [
+    ['_util/*', 'intfloat, decimal_float, duration_int, kvpack, rowbuf: shared numeric and framing primitives'],
   ]],
-  ['Tier 0: infrastructure', [
-    ['crypto', 'HMAC-SHA256, SHA-256, ECDSA P-256, CSPRNG, hex'],
-    ['subprocess', 'fork/exec with pipes, timeout, try_wait + signal'],
-    ['term', 'terminal control: color profiles with auto-downgrade, ANSI escapes, raw mode'],
-    ['math/matrix · math/stats', 'dense matrix, matmul, online moments'],
-    ['units', 'exact physics, chemistry, engineering and computing unit catalogues, with optional quantity types, on the unit dialect (v0.23 and later)'],
+  ['Systems & math', [
+    ['crypto', 'HMAC-SHA256, SHA-256, ECDSA P-256, CSPRNG, hex helpers'],
+    ['subprocess', 'fork/exec with pipes, deadlines, non-blocking try_wait, and signals'],
+    ['term', 'terminal capabilities, ANSI escapes, color downgrade, and raw mode'],
+    ['math/matrix · math/stats', 'dense matrix operations, matmul, and online streaming moments'],
+    ['units', 'physics, chemistry, engineering, and computing unit catalogues on the Hale unit dialect'],
   ]],
-  ['Tier 1: data + web', [
-    ['db', 'backend-neutral DbDriver interface (Go database/sql shape)'],
-    ['pq', 'Postgres driver: pgwire v3 over TCP, + pool'],
-    ['sqlite', 'SQLite driver via @ffi: prepared statements + rows'],
-    ['sessions · jobs · migrations', 'cookie sessions, job queue, schema runner'],
+  ['Storage & web', [
+    ['db', 'backend-neutral DbDriver interface (database/sql-style cursor and parameter model)'],
+    ['pq', 'PostgreSQL driver speaking pgwire v3 over TCP/TLS with connection pooling'],
+    ['sqlite', 'SQLite driver via @ffi("c") with prepared statements and typed row cursors'],
+    ['sessions · jobs · migrations', 'signed cookie sessions, persistent job queue, and schema migration runner'],
   ]],
-  ['Tier 2: observability', [
-    ['tracing', 'span tree mirroring the locus tower'],
-    ['logfmt · supervisor', 'structured log sinks, restart strategies'],
+  ['Telemetry & supervision', [
+    ['tracing', 'hierarchical span tree mirroring locus ownership'],
+    ['logfmt · supervisor', 'structured log sinks and configurable restart/backoff supervisors'],
   ]],
-  ['Tier 3: realtime', [
-    ['websocket', 'RFC 6455 client + server-side upgrade'],
-    ['realtime/nats', 'NATS core + JetStream client, and a std::bus adapter that carries a program\'s topics over NATS with at-least-once delivery and an ack audit; in-memory fake for tests'],
+  ['Realtime & messaging', [
+    ['websocket', 'RFC 6455 client and server upgrade handler'],
+    ['realtime/nats', 'NATS Core + JetStream client and std::bus adapter with ack auditing and in-memory test fake'],
   ]],
-  ['Tier 5: agents', [
-    ['agent/llm', 'Anthropic / OpenAI clients with SSE streaming'],
-    ['agent/tools · conversation · sandbox · embeddings', 'tool registry, chat history, code sandbox, vector store'],
-    ['ml/neural', 'tiny NN trainer'],
+  ['Model & vector clients', [
+    ['agent/llm', 'HTTP/SSE streaming clients for OpenAI- and Anthropic-compatible endpoints'],
+    ['agent/tools · conversation · sandbox · embeddings', 'tool dispatch, transcript store, isolated runner, and vector index'],
+    ['ml/neural', 'compact dense neural-network training kernel'],
   ]],
-  ['Tier 8: devx', [
-    ['tui', 'Elm-shaped full-screen TUI runtime: typed input events, cell-grid diff renderer, widgets'],
+  ['Terminal UI', [
+    ['tui', 'full-screen cell-grid diff renderer, typed key/resize events, and layout widgets'],
   ]],
-  ['Superseded by the stdlib', [
-    ['http/client · router · metrics', 'tracking copies kept for existing vendored pins; new code should use std::http and std::metrics'],
+  ['Graduated into std::*', [
+    ['http/client · router · metrics', 'retained for existing lockfile pins; new code should use bundled std::http and std::metrics'],
   ]],
 ];
+
+const manifestExample = `# hale.toml
+[deps.pq]
+git    = "https://github.com/hale-lang/pond"
+subdir = "pq"
+tag    = "v0.1.0"
+
+[deps.sqlite]
+git    = "https://github.com/hale-lang/pond"
+subdir = "sqlite"
+rev    = "a1b2c3d"`;
 ---
-<Base title="pond" description="Hale's contributed library collection, vendored with hale fetch: crypto, databases, units, observability, realtime, agents and a terminal UI.">
-  <Field />
-  <section class="wrap page">
-    <div class="page-head">
-      <h1>pond</h1>
-      <p class="lede">
-        The contributed library collection: opinionated, domain-shaped
-        libraries you vendor and import. Vendoring is the dependency
-        primitive. Pin a git ref, vendor the source.
+<Base
+  title="Packages (pond)"
+  description="Git-vendored package management with hale fetch, hale.toml, hale.lock, and the pond contributed library catalogue."
+>
+  <main class="max-w-[88rem] mx-auto px-6 sm:px-10 lg:px-12 py-14 lg:py-20">
+    <div class="max-w-2xl">
+      <h1 class="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+        Packages &amp; <code>pond</code>
+      </h1>
+      <p class="mt-4 text-base sm:text-lg leading-relaxed text-slate-600 dark:text-slate-400">
+        Hale has no central package registry and no constraint solver.
+        Dependencies are git URLs in <code>hale.toml</code>, cloned into{' '}
+        <code>vendor/</code> by <code>hale fetch</code>, and pinned to commit
+        SHAs in <code>hale.lock</code>. Browse first-party libraries at{' '}
+        <a
+          href="https://github.com/hale-lang/pond"
+          class="font-medium text-sky-700 dark:text-sky-400 hover:underline underline-offset-4"
+        >
+          github.com/hale-lang/pond
+        </a>.
       </p>
-      <div class="install" role="group" aria-label="Fetch dependencies">
-        <span class="sigil" aria-hidden="true">$</span>
-        <span class="cmd">hale fetch</span>
+    </div>
+
+    <div class="mt-12 grid grid-cols-1 lg:grid-cols-2 gap-10 items-start">
+      <Hale code={manifestExample} title="hale.toml" lang="toml" copy={false} />
+
+      <div class="space-y-4 text-[0.95rem] leading-relaxed text-slate-600 dark:text-slate-400">
+        <h2 class="text-lg font-semibold text-slate-900 dark:text-slate-100">
+          How vendoring works
+        </h2>
+        <ul class="space-y-3 list-disc pl-5">
+          <li>
+            <strong class="text-slate-900 dark:text-slate-200">Deterministic pins:</strong>{' '}
+            Each entry specifies a git repository plus a commit, tag, or branch.
+            Transitive dependencies are never fetched behind your back.
+          </li>
+          <li>
+            <strong class="text-slate-900 dark:text-slate-200">Explicit aliases:</strong>{' '}
+            Source files import vendored seeds directly via{' '}
+            <code>import "vendor/pq" as pq;</code>.
+          </li>
+          <li>
+            <strong class="text-slate-900 dark:text-slate-200">Automatic C FFI linking:</strong>{' '}
+            Packages declaring an <code>[ffi]</code> table have their C glue
+            compiled and linked automatically during builds and tests.
+          </li>
+        </ul>
+        <p class="pt-1">
+          <a
+            href="/docs/modules"
+            class="text-sm font-medium text-sky-700 dark:text-sky-400 hover:underline underline-offset-4"
+          >
+            Seeds, Packages &amp; hale.toml guide →
+          </a>
+        </p>
       </div>
-      <p class="muted" style="margin-top:var(--s4);font-size:.95rem">
-        Tiers are a taxonomy, and the numbering has gaps on purpose: 4, 6 and
-        7 are backlog nobody has needed yet. The HTTP client, the router and
-        metrics graduated to the standard library and ship as <code>std::http</code> and <code>std::metrics</code> with no import; pond keeps
-        tracking copies for existing pins. Editor tooling lives elsewhere:
-        the tree-sitter grammar is <a href="https://github.com/hale-lang/tree-sitter-hale">tree-sitter-hale</a> and
-        the language server ships inside the <code>hale</code> binary.
-      </p>
     </div>
-    <div class="tbl-wrap">
-      <table class="tbl">
-        <tbody>
-          {tiers.map(([h, libs]) => (
-            <>
-              <tr class="tier"><th colspan="2" scope="rowgroup">{h}</th></tr>
-              {(libs as string[][]).map(([name, desc]) => (
-                <tr>
-                  {/* Each name stays whole; a cell listing several breaks
-                      between them rather than pinning the table wider than
-                      a phone. */}
-                  <td class="lib">{name.split(' · ').map((n, i) => <>{i > 0 ? ' · ' : ''}<code>{n}</code></>)}</td>
-                  <td>{desc}</td>
+
+    <section class="mt-16">
+      <h2 class="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+        First-party <code>pond</code> libraries
+      </h2>
+
+      <div class="mt-6 overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+        <table class="w-full text-sm text-left">
+          <thead class="bg-slate-50 dark:bg-slate-900/70 text-xs font-mono uppercase text-slate-500 border-b border-slate-200 dark:border-slate-800">
+            <tr>
+              <th class="py-3 px-4 font-semibold w-1/3">Package</th>
+              <th class="py-3 px-4 font-semibold">Description</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200/80 dark:divide-slate-800/80">
+            {tiers.map(([heading, libs]) => (
+              <>
+                <tr class="bg-slate-50/70 dark:bg-slate-900/40">
+                  <th
+                    colspan="2"
+                    scope="rowgroup"
+                    class="py-2 px-4 font-mono text-xs font-semibold uppercase tracking-wider text-slate-500"
+                  >
+                    {heading}
+                  </th>
                 </tr>
-              ))}
-            </>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  </section>
+                {(libs as string[][]).map(([name, desc]) => (
+                  <tr>
+                    <td class="py-3.5 px-4">
+                      {name.split(' · ').map((n, i) => (
+                        <>
+                          {i > 0 ? ' · ' : ''}
+                          <code>{n}</code>
+                        </>
+                      ))}
+                    </td>
+                    <td class="py-3.5 px-4 text-slate-600 dark:text-slate-400">
+                      {desc}
+                    </td>
+                  </tr>
+                ))}
+              </>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
 </Base>

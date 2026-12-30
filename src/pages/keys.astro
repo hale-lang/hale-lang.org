@@ -1,46 +1,65 @@
 ---
 import Base from '../layouts/Base.astro';
-import Field from '../components/Field.astro';
 import { keyFile, releaseKey } from '../lib/release-key';
-// What this page says follows what the installer carries: with a key, the
-// key and the checks made against it; without one, that downloads are
-// checked against their sha256 alone, and what changes once it has one.
+
 const key = releaseKey();
 const file = keyFile() !== null;
 ---
 <Base
   title="Release keys"
-  description={key
-    ? 'The key every Hale release is signed with, and what the installer checks.'
-    : 'The Hale release key, once the installer carries one, and what the installer checks.'}
+  description={
+    key
+      ? 'The ML-DSA-65 public key every Hale release is signed with, and what the installer checks.'
+      : 'The Hale ML-DSA-65 release key, once the installer carries one, and what the installer checks.'
+  }
 >
-  <Field />
-  <section class="wrap page">
-    <div class="page-head">
-      <h1>Release keys</h1>
-      {key ? (
-        <p class="lede">
-          Every Hale release is signed with ML-DSA-65 (FIPS 204), a post-quantum
-          signature. This is the key the installer checks a download against.
-        </p>
-      ) : (
-        <p class="lede">
-          Hale releases are to be signed with ML-DSA-65 (FIPS 204), a
-          post-quantum signature. Once the installer carries the release key,
-          this page publishes it as the key the installer checks a download
-          against.
-        </p>
-      )}
-    </div>
-    <div class="prose">
+  <main class="max-w-3xl mx-auto px-6 sm:px-8 py-14 lg:py-20">
+    <p class="text-xs font-mono font-semibold uppercase tracking-wider text-sky-700 dark:text-sky-400">
+      FIPS 204 · ML-DSA-65
+    </p>
+    <h1 class="mt-2 text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+      Release Keys
+    </h1>
+    {key ? (
+      <p class="mt-4 text-base sm:text-lg leading-relaxed text-slate-600 dark:text-slate-400">
+        Every Hale release is signed with ML-DSA-65 (FIPS 204), a post-quantum
+        signature. This is the key the installer checks a download against.
+      </p>
+    ) : (
+      <p class="mt-4 text-base sm:text-lg leading-relaxed text-slate-600 dark:text-slate-400">
+        Hale releases are to be signed with ML-DSA-65 (FIPS 204), a
+        post-quantum signature. Once the installer carries the release key,
+        this page publishes it as the key the installer checks a download
+        against.
+      </p>
+    )}
+
+    <div class="mt-10 prose prose-slate dark:prose-invert max-w-none">
       {key ? (
         <>
           <h2>The release key</h2>
-          <ul class="facts">
-            <li><b>Key ID</b><p><code>{key.keyId}</code>, as <code>hale-verify</code> names it when a signature holds.</p></li>
-            <li><b>Fingerprint</b><p><code>{key.fingerprint}</code>: the SHA-256 of the key's SubjectPublicKeyInfo (DER).</p></li>
-            <li><b>Key file</b><p><a href="/release/pubkey">/release/pubkey</a> (PEM). The same key is <code>release/pubkey</code> in the <a href="https://github.com/hale-lang/hale/blob/main/release/pubkey">hale repository</a> and ships with each release as <code>hale-release-pubkey.pem</code>.</p></li>
-          </ul>
+          <table>
+            <tbody>
+              <tr>
+                <th>Key ID</th>
+                <td><code>{key.keyId}</code> (as reported by <code>hale-verify</code>)</td>
+              </tr>
+              <tr>
+                <th>Fingerprint</th>
+                <td><code>{key.fingerprint}</code> (SHA-256 of SubjectPublicKeyInfo DER)</td>
+              </tr>
+              <tr>
+                <th>Key file</th>
+                <td>
+                  <a href="/release/pubkey">/release/pubkey</a> (PEM) ·{' '}
+                  <a href="https://github.com/hale-lang/hale/blob/main/release/pubkey">
+                    release/pubkey
+                  </a>{' '}
+                  in <code>hale-lang/hale</code> · <code>hale-release-pubkey.pem</code> in release assets
+                </td>
+              </tr>
+            </tbody>
+          </table>
           <pre><code>{key.pem}</code></pre>
         </>
       ) : (
@@ -48,13 +67,16 @@ const file = keyFile() !== null;
           <h2>The release key</h2>
           <p>
             {file ? (
-              <>The key file is at <a href="/release/pubkey">/release/pubkey</a>, but the installer does not carry the key yet.</>
+              <>
+                The key file is at <a href="/release/pubkey">/release/pubkey</a>, but the
+                installer does not carry the key yet.
+              </>
             ) : (
               <>This site does not publish a release key yet.</>
-            )}
-            {' '}Until the installer carries it, the installer checks each
-            download against its published sha256 alone, and says so when it
-            does. It checks no signature, and a release without one installs.
+            )}{' '}
+            Until the installer carries it, the installer checks each download
+            against its published sha256 alone, and says so when it does. It
+            checks no signature, and a release without one installs.
           </p>
         </>
       )}
@@ -69,10 +91,11 @@ const file = keyFile() !== null;
         </p>
       ) : (
         <p>
-          Once <code>curl -fsSL https://hale-lang.org/install.sh | sh</code>
-          carries the release key, it also carries a sha256 for <code>hale-verify</code>,
-          a small verifier every release ships for each platform. From then
-          on, before it installs anything, the installer:
+          Once <code>curl -fsSL https://hale-lang.org/install.sh | sh</code>{' '}
+          carries the release key, it also carries a sha256 for{' '}
+          <code>hale-verify</code>, a small verifier every release ships for
+          each platform. From then on, before it installs anything, the
+          installer:
         </p>
       )}
       <ol>
@@ -82,12 +105,13 @@ const file = keyFile() !== null;
         <li>checks the archive's signature (<code>.sig</code>) against the installer's key, with that verifier.</li>
       </ol>
       <p>
-        {key ? 'It' : 'From then on, it'} unpacks the archive only when every check holds.
-        Anything that does not match stops the install, and the message says
-        which file and what it expected. A release published before releases
-        were signed has no signature; the installer refuses it unless you set <code>HALE_ALLOW_UNSIGNED_TOOLCHAIN=1</code>,
-        and then checks it against its sha256 alone and says so. A signature
-        that does not verify is refused regardless.
+        {key ? 'It' : 'From then on, it'} unpacks the archive only when every
+        check holds. Anything that does not match stops the install, and the
+        message says which file and what it expected. A release published before
+        releases were signed has no signature; the installer refuses it unless
+        you set <code>HALE_ALLOW_UNSIGNED_TOOLCHAIN=1</code>, and then checks it
+        against its sha256 alone and says so. A signature that does not verify
+        is refused regardless.
       </p>
       {key && (
         <>
@@ -98,11 +122,12 @@ const file = keyFile() !== null;
 
       <h2>How a key change is announced</h2>
       <p>
-        The release key {key ? 'is' : 'will be'} the file <code>release/pubkey</code> in the hale
-        repository, so a new key is a change to that file, made in the open
-        and reviewed like any other change. The tooling refuses to write a new
-        key over an existing one; replacing the key means removing the old one
-        on purpose first. When the key changes:
+        The release key {key ? 'is' : 'will be'} the file{' '}
+        <code>release/pubkey</code> in the hale repository, so a new key is a
+        change to that file, made in the open and reviewed like any other
+        change. The tooling refuses to write a new key over an existing one;
+        replacing the key means removing the old one on purpose first. When the
+        key changes:
       </p>
       <ul>
         <li>the release notes of the first release signed with the new key say so, and give its key ID and fingerprint;</li>
@@ -110,9 +135,9 @@ const file = keyFile() !== null;
         <li>the key it replaces stays listed on this page with the releases it signed, so archives signed earlier can still be checked.</li>
       </ul>
       <p>
-        A key ID or fingerprint that appears anywhere else, and not here or in
-        a release's notes, is not the release key.
+        A key ID or fingerprint that appears anywhere else, and not here or in a
+        release's notes, is not the release key.
       </p>
     </div>
-  </section>
+  </main>
 </Base>

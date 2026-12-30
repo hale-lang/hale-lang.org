@@ -1,77 +1,145 @@
 ---
 import Base from '../../layouts/Base.astro';
-import Field from '../../components/Field.astro';
 import Hale from '../../components/Hale.astro';
 import captures from '../../generated/examples.json';
 
-/*
-  A literate full example: prose and code in program order, where
-  the code sections concatenate to the exact program the build
-  checked, ran, broke, and (where it applies) recorded and
-  replayed. Evidence blocks come from src/generated/examples.json;
-  nothing is transcribed by hand.
-*/
 export async function getStaticPaths() {
-  const mods = import.meta.glob('../../examples/full/*.mjs', {
-    eager: true,
-  });
+  const mods = import.meta.glob('../../examples/full/*.mjs', { eager: true });
   return Object.values(mods).map((m: any) => ({
     params: { slug: m.full.slug },
     props: { full: m.full },
   }));
 }
+
 const { full } = Astro.props;
 const cap = (captures as any).fulls?.[full.slug] ?? { sections: {} };
 const sec = (id: string) => cap.sections?.[id] ?? {};
 const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-// Section prose is plain text with `code` spans.
 const prose = (t: string) => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>');
 ---
-
 <Base title={full.title} description={full.tagline}>
-  <Field />
-  <section class="wrap page">
-    <div class="page-head">
-      <h1>{full.title}</h1>
-      <p class="lede" set:html={prose(full.intro)} />
-      <p class="meta-line">
-        {cap.lines} lines · verified by <code>{(captures as any).hale.split('\n')[0]}</code> at build time · <a href={`/examples/${full.slug}.hl`}>download {full.files ? 'source files' : full.file ?? 'the program'}</a>
-      </p>
+  <main class="max-w-5xl mx-auto px-6 sm:px-10 py-14 lg:py-20">
+    <div class="flex flex-wrap items-center justify-between gap-3 text-xs font-mono text-slate-500">
+      <a href="/examples" class="text-sky-700 dark:text-sky-400 hover:underline underline-offset-4">
+        ← All examples
+      </a>
+      <div class="flex items-center gap-2">
+        <span>{cap.lines} lines</span>
+        <span>·</span>
+        <a
+          href={`/examples/${full.slug}.hl`}
+          class="text-sky-700 dark:text-sky-400 hover:underline underline-offset-4"
+        >
+          download raw .hl
+        </a>
+      </div>
     </div>
-    <div class="prose">
+
+    <h1 class="mt-4 text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+      {full.title}
+    </h1>
+    <p
+      class="mt-4 text-base sm:text-lg leading-relaxed text-slate-600 dark:text-slate-400"
+      set:html={prose(full.intro)}
+    />
+
+    <div class="mt-12 space-y-12">
       {full.sections.map((s: any) => {
         const c = sec(s.id);
         const brkFind = s.brk?.find ?? '';
+        const diffText = s.brk
+          ? [
+              `# ${s.brk.note}`,
+              ...brkFind.split('\n').map((l: string) => `- ${l}`),
+              ...s.brk.replace
+                .split('\n')
+                .filter((l: string) => !brkFind.includes(l))
+                .map((l: string) => `+ ${l}`),
+            ].join('\n')
+          : '';
         return (
-          <div class="lit-section">
-            <p set:html={prose(s.prose)} />
+          <section class="space-y-4">
+            <p
+              class="text-base leading-relaxed text-slate-700 dark:text-slate-300"
+              set:html={prose(s.prose)}
+            />
             {s.code && <Hale code={s.code} title={s.file ?? full.file} />}
             {s.brk && (
-              <>
-                <pre class="diff"><span class="note">{s.brk.note}</span>{'\n'}{brkFind.split('\n').map((l: string) => `- ${l}`).join('\n')}{'\n'}{s.brk.replace.split('\n').filter((l: string) => !brkFind.includes(l)).map((l: string) => `+ ${l}`).join('\n')}</pre>
-                {c.brk && <pre class="machine err"><span class="label">$ hale check {full.file}</span>{'\n'}{c.brk.output}</pre>}
-              </>
+              <div class="space-y-3">
+                <Hale code={diffText} title="diff" lang="diff" copy={false} />
+                {c.brk && (
+                  <Hale
+                    code={`$ hale check ${full.file}\n${c.brk.output}`}
+                    title="hale check"
+                    lang="text"
+                    copy={false}
+                    foot={['compile-time check', 'exit 1']}
+                  />
+                )}
+              </div>
             )}
-            {c.run && c.run.outputs.map((o: string, i: number) => (
-              <pre class="machine run"><span class="label">$ hale run {full.file}{c.run.outputs.length > 1 ? `   # run ${i + 1}` : ''}</span>{'\n'}{o}</pre>
-            ))}
-            {c.fleet && <pre class="machine run"><span class="label">$ hale fleet check {full.fleetFile}</span>{'\n'}{c.fleet.output}</pre>}
-            {c.fleetBreak && (() => {
-              const k = s.captures?.find((x: any) => x.kind === 'fleet-break');
-              return (
-                <>
-                  {k && <pre class="diff"><span class="note">{k.note} ({k.file})</span>{'\n'}{`- ${k.find.trim()}`}{'\n'}{`+ ${k.replace.trim()}`}</pre>}
-                  <pre class="machine err"><span class="label">$ hale fleet check {full.fleetFile}</span>{'\n'}{c.fleetBreak.output}</pre>
-                </>
-              );
-            })()}
+            {c.run &&
+              c.run.outputs.map((o: string, i: number) => (
+                <Hale
+                  code={`$ hale run ${full.file}${c.run.outputs.length > 1 ? `   # run ${i + 1}` : ''}\n${o}`}
+                  title="stdout"
+                  lang="text"
+                  copy={false}
+                />
+              ))}
+            {c.fleet && (
+              <Hale
+                code={`$ hale fleet check ${full.fleetFile}\n${c.fleet.output}`}
+                title="hale fleet check"
+                lang="text"
+                copy={false}
+              />
+            )}
+            {c.fleetBreak &&
+              (() => {
+                const k = s.captures?.find((x: any) => x.kind === 'fleet-break');
+                return (
+                  <div class="space-y-3">
+                    {k && (
+                      <Hale
+                        code={`# ${k.note} (${k.file})\n- ${k.find.trim()}\n+ ${k.replace.trim()}`}
+                        title="diff"
+                        lang="diff"
+                        copy={false}
+                      />
+                    )}
+                    <Hale
+                      code={`$ hale fleet check ${full.fleetFile}\n${c.fleetBreak.output}`}
+                      title="hale fleet check"
+                      lang="text"
+                      copy={false}
+                      foot={['fleet composition check', 'exit 1']}
+                    />
+                  </div>
+                );
+              })()}
             {c.session && (
-              <pre class="machine run"><span class="label">$ {(s.captures?.find((x: any) => x.kind === 'session')?.steps ?? []).join('\n$ ')}</span>{'\n'}{c.session.output}{c.session.source === 'pinned' ? `\n\n# ${c.session.label}` : ''}</pre>
+              <Hale
+                code={`$ ${(s.captures?.find((x: any) => x.kind === 'session')?.steps ?? []).join('\n$ ')}\n\n${c.session.output}${
+                  c.session.source === 'pinned' ? `\n\n# ${c.session.label}` : ''
+                }`}
+                title="hale replay"
+                lang="text"
+                copy={false}
+              />
             )}
-          </div>
+          </section>
         );
       })}
-      <p class="sec-link" style="margin-top:var(--s12)"><a href="/examples">← All examples</a></p>
     </div>
-  </section>
+
+    <div class="mt-14 pt-8 border-t border-slate-200 dark:border-slate-800">
+      <a
+        href="/examples"
+        class="text-sm font-medium text-sky-700 dark:text-sky-400 hover:underline underline-offset-4"
+      >
+        ← Back to all examples
+      </a>
+    </div>
+  </main>
 </Base>

@@ -1,57 +1,249 @@
 ---
 import Base from '../layouts/Base.astro';
 import Hale from '../components/Hale.astro';
-import Terminal from '../components/Terminal.astro';
-import LotusField from '../components/LotusField.astro';
-import GrowthSwitcher from '../components/GrowthSwitcher.astro';
-import Unfold from '../components/Unfold.astro';
-import DeploymentSwitcher from '../components/DeploymentSwitcher.astro';
-import ReleaseList from '../components/ReleaseList.astro';
-import { session } from '../data/dna-session.mjs';
-// The README's performance table, read at build time (scripts/sync-docs.mjs).
-import perf from '../generated/performance.json';
-// Written by scripts/sync-docs.mjs from the compiler checkout's Cargo.toml,
-// so the version on the homepage cannot drift from the docs it ships with.
 import release from '../generated/release.json';
+import releases from '../generated/releases.json';
+import perf from '../generated/performance.json';
 
-/*
-  The opening program. Ordinary on purpose (an argument, a file, a print)
-  and real API: `arg_or` and `read_file … or <default>` are the documented
-  everyday shapes, and check-site compiles this like every other panel.
-*/
-const notes = `fn main() {
-    let path = std::env::arg_or(1, "notes.txt");
-    let body = std::io::fs::read_file(path) or "(no notes yet)";
-    println(body);
+const tabBus = `type Event { shard: Int; bytes: Int; }
+topic Ingest { payload: Event; keyed_by shard; }
+
+locus Worker {
+    params { shard: Int = 0; total: Int = 0; }
+    bus { subscribe Ingest as on_event where key == self.shard; }
+
+    fn on_event(e: Event) {
+        self.total += e.bytes;
+        println(f"shard {self.shard}: {self.total} B");
+    }
+}
+
+main locus App {
+    params {
+        a: Worker = Worker { shard: 0 };
+        b: Worker = Worker { shard: 1 };
+    }
+    bus { publish Ingest; }
+    placement { b: pinned(core = 1); }
+
+    run() {
+        Ingest <- Event { shard: 0, bytes: 512 };
+        Ingest <- Event { shard: 1, bytes: 1024 };
+    }
+}
+
+fn main() { App { }; }`;
+
+const tabApi = `role trader;
+unit cent;
+type Money   = quantity Int in cent;
+type OrderId = distinct Int;
+
+type PlaceOrder  { symbol: String; qty: Int; limit: Money; }
+type OrderPlaced { order: OrderId; notional: Money; }
+type OrderKey    { order: OrderId; }
+
+type OrderError = enum {
+    @invalid   OverLimit(Int),
+    @not_found UnknownOrder(OrderId),
+};
+
+/// One surface serves REST, gRPC, Unix RPC, MCP & OpenAPI.
+api Trading {
+    rpc Orders::place  at "POST /v1/orders" status: 201;
+    rpc Orders::cancel at "DELETE /v1/orders/{order}"
+        status: 204 requires: [trader];
+}
+
+locus Orders {
+    params { next: Int = 100; }
+
+    fn place(req: PlaceOrder) -> OrderPlaced fallible(OrderError) {
+        if req.qty <= 0 || req.qty > 10000 {
+            fail OrderError::OverLimit(req.qty);
+        }
+        let id = OrderId(self.next);
+        self.next += 1;
+        return OrderPlaced {
+            order: id, notional: req.limit * req.qty,
+        };
+    }
+
+    fn cancel(k: OrderKey) fallible(OrderError) {
+        if Int(k.order) < 100 || Int(k.order) >= self.next {
+            fail OrderError::UnknownOrder(k.order);
+        }
+    }
+}
+
+main locus Desk {
+    params {
+        roles:  std::api::StaticRoles = std::api::StaticRoles {
+            table: "trader=uid:1000",
+        };
+        orders: Orders = Orders { };
+        sock:   api::Exposure = api::serve(
+            Trading,
+            unix::Rpc { path: "/tmp/desk.sock", roles: self.roles },
+            as: "desk", bound: 64, on_full: refuse,
+        );
+    }
+}
+
+fn main() { Desk { }; }`;
+
+const tabUnits = `unit cent;
+unit USD = 100 cent;
+unit bp  = 1 / 10000;
+
+type Money = quantity Int in cent;
+type Ratio = quantity Int in bp;
+
+fn quote_fee(notional: Money, rate: Ratio) -> Money {
+    // Product is synthesized as \`Money in 1/10000 cent\`.
+    // Narrowing back to \`cent\` requires a rounding policy.
+    return (notional * rate).in(cent) or half_even;
+}
+
+fn main() {
+    let trade: Money = 12_500USD;
+    let fee = quote_fee(trade, 3bp);
+    println(f"trade={trade}, fee={fee}");
 }`;
 
-/* The chat room: each phrase of its description has a line to live on. */
-const room = `type Msg { room: String; user: String; text: String; }
+const tabHot = `type Window { samples: bounded[Int; 64]; }
 
-topic Posted    { payload: Msg; keyed_by room; }
-topic Broadcast { payload: Msg; }
+@hot @no_syscall @no_block @deterministic
+@budget(alloc_per_call = 0)
+fn dot_product(a: Window, b: Window) -> Int {
+    let n = min(a.samples.count(), b.samples.count());
+    let mut acc = 0;
+    for i in 0..n {
+        let x = a.samples.at(i) or 0;
+        let y = b.samples.at(i) or 0;
+        acc += x * y;
+    }
+    return acc;
+}
 
-locus Room {
-    params { name: String = "lobby"; }
+fn main() {
+    let mut w = Window { };
+    w.samples.push(12) or raise;
+    w.samples.push(5) or raise;
+    println(dot_product(w, w));
+}`;
 
+const tabClaims = `main locus Settlement {
+    params {
+        api:  Ingress = Ingress { };
+        w:    Settler = Settler { };
+        sink: Sink    = Sink { };
+    }
+    placement { w: pinned(cores = 0..4, replicas = 4); }
+
+    claims {
+        // 1. Privilege mediation across call and bus edges
+        mediated_keys:
+            forbid reaches(ingress, effects(secret_use))
+                avoiding auth;
+        // 2. Inter-procedural field taint / dataflow
+        token_not_logged:
+            forbid flows(Order.token, args(audit));
+        // 3. Symbolic shard bijection across 4 pinned cores
+        shard_bijection:
+            cover keys(topic Orders in 0..=3):
+                delivered_to(exactly_one settlers);
+        // 4. End-to-end route loss-policy audit
+        lossless_orders:
+            require no_silent_loss(topic Orders);
+        // 5. Inductive temporal bus-transition invariant
+        bounded_replies:
+            require always(
+                published(topic Receipts)
+                    <= delivered(topic Orders at settlers))
+            invariant
+                published(topic Receipts) + sending(topic Receipts)
+                    <= delivered(topic Orders at settlers);
+        // 6. Universal 64-bit BitVec functional refinement
+        fee_refinement:
+            require refines(all fast_fees, ref_fee);
+        // 7. Inductive state invariant across mutations
+        fee_non_negative:
+            require invariant(all ledgers, last_fee >= 0);
+    }
+
+    run() {
+        self.api.submit(Order {
+            shard: 1, cents: 2500, token: "tok_live_9a",
+        });
+    }
+}
+
+type Order   { shard: Int; cents: Int; token: String; }
+type Receipt { shard: Int; fee: Int; }
+topic Receipts { payload: Receipt; }
+topic Orders {
+    payload: Order;
+    keyed_by shard;
+    on_unmatched: fallback;
+}
+
+fn ref_fee(x: Int) -> Int  { return x * 3; }
+fn fast_fee(x: Int) -> Int { return x + x + x; }
+fn audit_log(msg: String)  { println(msg); }
+
+@sealed locus VaultKey {
+    params { secret: Int = 0x5f3759df; }
+    @effects(is: { secret_use })
+    fn mac(x: Int) -> Int { return x ^ self.secret; }
+}
+locus AuthGate {
+    params { key: VaultKey = VaultKey { }; }
+    fn verify(x: Int) -> Bool { return self.key.mac(x) != 0; }
+}
+locus Ingress {
+    params { auth: AuthGate = AuthGate { }; }
+    bus { publish Orders; }
+    fn submit(o: Order) {
+        audit_log(f"order cents={o.cents}");
+        if self.auth.verify(o.cents) { Orders <- o; }
+    }
+}
+locus Settler {
     bus {
-        subscribe Posted as on_post where key == self.name;
-        publish Broadcast;
+        subscribe Orders as settle where key == replica;
+        publish Receipts;
     }
-
-    fn on_post(m: Msg) {
-        Broadcast <- m;
+    fn settle(o: Order) {
+        Receipts <- Receipt {
+            shard: o.shard, fee: fast_fee(o.cents),
+        };
     }
-}`;
-const roomMarks = { ids: { 3: 'r-keyed', 6: 'r-locus', 10: 'r-sub', 11: 'r-pub' } };
+}
+locus Ledger {
+    params { last_fee: Int = 0; }
+    fn record(fee: Int) {
+        if fee >= 0 { self.last_fee = fee; }
+        else { self.last_fee = 0; }
+    }
+}
+locus Sink {
+    params { ledger: Ledger = Ledger { }; }
+    bus {
+        subscribe Orders as park where key == _;
+        subscribe Receipts as commit;
+    }
+    fn park(o: Order)     { audit_log(f"dlq={o.shard}"); }
+    fn commit(r: Receipt) { self.ledger.record(r.fee); }
+}
 
-/*
-  Offstage context (scripts/check-site.mjs prepends `<name>_prelude` before
-  `hale check`; nothing renders it). The panel shows the declaration whose
-  dependency set is the point; the topics it names have to exist somewhere
-  for that to mean anything.
-*/
-const dependency_prelude = `type Summary { id: Int; }
+group ingress = { Ingress };   group settlers  = { Settler };
+group auth    = { AuthGate };  group ledgers   = { Ledger };
+group audit   = { audit_log }; group fast_fees = { fast_fee };
+
+fn main() { Settlement { }; }`;
+
+const witness_prelude = `type Summary { id: Int; }
 type Config  { limit: Int; }
 
 topic PublicSummary { payload: Summary; }
@@ -62,7 +254,7 @@ locus Relay {
     fn emit(s: Summary) { PublicSummary <- s; }
 }
 `;
-const dependency = `@effects(depends: {PublicSummary, ConfigChanged})
+const witness = `@effects(depends: { PublicSummary, ConfigChanged })
 locus Report {
     bus {
         subscribe PublicSummary as on_summary;
@@ -72,507 +264,433 @@ locus Report {
     fn on_summary(s: Summary) { }
     fn configure(c: Config) { }
 }`;
+void witness_prelude;
 
-const dependencyDiagnostic = `declared dependency set violated:
+const witnessDiag = `error: declared dependency set violated:
   Report can transitively depend on PrivateFeed
 
-Path:
-  subject PrivateFeed
-  -> Relay
-  -> subject PublicSummary
-  -> Report`;
-const diagnosticMarks = { warn: [1, 7] };
+  witness path:
+    subject PrivateFeed
+    -> Relay::on_private
+    -> subject PublicSummary
+    -> Report::on_summary`;
 
-const perfDate = new Date(perf.date + 'T00:00:00Z').toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
+const recentReleases = releases.filter((r) => r.version.endsWith('.0')).slice(0, 6);
+const winningBenchRows = perf.rows.filter((r) => !/slower/.test(r.verdict));
 
-// Offstage context for the supervision panel: checked, never rendered.
-const failure_prelude = `locus Worker { }
-`;
-const failure = `locus WorkerPool {
-    accept(c: Worker) { }
-
-    on_failure(c: Worker, err: ClosureViolation) {
-        restart(c);
-    }
-}`;
+const mechanics = [
+  {
+    title: 'Region memory',
+    body: 'Each stateful component owns a bump arena freed wholesale on teardown. Call frames and loop iterations recycle scratch allocations automatically.',
+    href: '/docs/memory',
+    link: 'Memory model',
+  },
+  {
+    title: 'Share-nothing concurrency',
+    body: 'Components run single-threaded with no mutexes or shared mutable state. Cross-thread messages move over lock-free rings, shared memory, or sockets.',
+    href: '/docs/bus',
+    link: 'Typed bus',
+  },
+  {
+    title: 'Orthogonal thread placement',
+    body: 'Assign components to cooperative pools, epoll/kqueue coroutines, or CPU-pinned threads in one root block. Ordinary functions never change color.',
+    href: '/docs/concurrency',
+    link: 'Placement & fleets',
+  },
+  {
+    title: 'Two-channel failures',
+    body: 'Expected errors are handled at the call site with or. Broken state invariants route up the ownership tree to a supervisor that resets the child arena.',
+    href: '/docs/control-and-errors',
+    link: 'Error handling',
+  },
+  {
+    title: 'Units & fixed-point math',
+    body: 'Physical and financial units live in the type system at zero runtime cost. Narrowing conversions always require an explicit rounding rule.',
+    href: '/docs/units',
+    link: 'Units & decimal',
+  },
+  {
+    title: 'Automatic Lean 4 proofs',
+    body: 'The compiler builds a closed-world call, bus, and dataflow model and emits Lean 4 theorems down to the linked binary without handwritten tactics.',
+    href: '/docs/lean-proofs',
+    link: 'Lean 4 proofs',
+  },
+];
 ---
 <Base>
-  <section class="wrap hero" aria-labelledby="claim">
-    <LotusField />
-    <div class="text">
-      <h1 id="claim">Less language. More compiler.</h1>
-      <p class="lede hero-sub">One language from a five-line script to a dynamic distributed system.</p>
-      <div class="install" role="group" aria-label="Install Hale">
-        <span class="sigil" aria-hidden="true">$</span>
-        <span class="cmd" id="install-cmd">curl -fsSL https://hale-lang.org/install.sh | sh</span>
-        <button class="copy" type="button" data-copy="curl -fsSL https://hale-lang.org/install.sh | sh" aria-label="Copy the install command">copy</button>
-      </div>
-      <div class="actions">
-        <a class="btn btn-primary" href="/playground">Try it in the browser</a>
-        <a class="btn btn-ghost" href="/docs">Read the guide</a>
-      </div>
-      {/* "Shipped" and "stable" are different promises; saying pre-1.0 out
-          loud costs nothing and buys the rest of the page some credit. */}
-      <p class="release">
-        <b>v{release.minor}{release.prerelease ? ' · prerelease' : ''}</b>. Prebuilt for Linux x86-64, Linux ARM64 and
-        Apple Silicon. Compiles to native binaries and to wasm32. Hale is
-        pre-1.0 and still changing quickly: any release may change the
-        language, and each break is listed with its migration. Apache-2.0,
-        built on LLVM 18.
-      </p>
-    </div>
-    <div class="hero-code">
-      <Hale code={notes} title="notes.hl" kind="everyday" foot={['hale build · one static binary', 'hale check · ok']} />
-      <p class="listing-note">
-        A complete program. <code>hale build</code> makes it one static
-        binary. It declares no lifecycle, topic or placement, and will not
-        need to until it has a second part.
-      </p>
-    </div>
-  </section>
+  <!-- Hero -->
+  <section class="relative overflow-hidden pt-12 pb-20 lg:pt-18 lg:pb-24 border-b border-slate-200 dark:border-slate-800">
+    <img
+      src="/favicon.svg"
+      alt=""
+      aria-hidden="true"
+      width="360"
+      height="360"
+      class="pointer-events-none select-none absolute -bottom-24 right-6 lg:right-14 w-80 h-80 lg:w-96 lg:h-96 opacity-[0.04] dark:opacity-[0.06]"
+    />
 
-  <section class="wrap gets-sec" aria-labelledby="gets-h">
-    <h2 id="gets-h" class="sr-only">What Hale does for you</h2>
-    <ul class="gets">
-      <li><b>Architecture checked every build</b><span>Write a rule such as “billing never calls research”. Any code that breaks it fails the build, and the error shows the path.</span></li>
-      <li><b>Concurrency without locks or races</b><span>Parts of a program talk by sending typed messages, so there is no shared memory to lock.</span></li>
-      <li><b>Same code, one box or a fleet</b><span>Run a part on its own thread, process or machine by editing one block. The part itself stays as written.</span></li>
-      <li><b>No garbage collector</b><span>Memory is freed when the part that owns it stops. No pauses, and no lifetimes to annotate.</span></li>
-      <li><b>Money and time with units</b><span>Cents, dollars and milliseconds are types. Mixing them up, or rounding without saying how, is a compile error.</span></li>
-      <li><b>Every failure has an owner</b><span>A crash goes to the part that started it, which can restart it, isolate it or pass it up.</span></li>
-      <li><b>APIs without server code</b><span>List the functions to expose and who may call each. Hale serves them over HTTP, REST, gRPC, a socket or MCP, and writes the OpenAPI document and typed clients.</span></li>
-      <li><b>Script to service, one language</b><span>Start with a five-line script. Add messaging, deployment and rules later, in the same file and the same tools.</span></li>
-      <li><b>Delivery, ops and governance built in</b><span>Hale DNA wraps your app in review, deploys, rollbacks and a signed audit log. People and AI work under rules you set.</span></li>
-      <li><b>Shared infrastructure across apps</b><span>The habitat runs several apps' databases, messaging, monitoring, forge and sign-in on your own machines, each kept separate. Sharing across organizations is designed, and partly built.</span></li>
-    </ul>
-    <div class="sec-link"><a href="/glossary">Hale's own words, in familiar terms →</a></div>
-  </section>
+    <div class="relative z-10 max-w-[88rem] mx-auto px-6 sm:px-10 lg:px-12 grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-14 items-start">
+      <div class="lg:col-span-5 lg:pt-3">
+        <h1 class="text-3xl sm:text-4xl lg:text-[2.65rem] font-bold tracking-tight leading-[1.14] text-slate-900 dark:text-slate-50">
+          A systems language you don't have to fight.
+        </h1>
 
-  <section class="wrap sec" aria-labelledby="build-h">
-    <div class="sec-head">
-      <h2 id="build-h">What you can write with it today</h2>
-    </div>
-    <ul class="rows">
-      <li><a href="/docs/everyday/cli-config">
-        <strong>CLI tools</strong>
-        <span>Arguments, environment, files and layered config come from the
-        standard library. <code>hale build</code> produces one static
-        binary.</span>
-        <span class="surface">hale build</span>
-      </a></li>
-      <li><a href="/docs/everyday/http">
-        <strong>HTTP servers and clients</strong>
-        <span><code>std::http</code> has the server, the router, the client
-        and JSON codecs. A handler is an ordinary locus, so there is no
-        framework to pick first.</span>
-        <span class="surface">std::http</span>
-      </a></li>
-      <li><a href="/docs/services/lifecycle">
-        <strong>Services with many parts</strong>
-        <span>Parts talk over typed topics. A parent owns its children and
-        decides what happens when one fails. The compiler checks who
-        publishes and who subscribes.</span>
-        <span class="surface">topic · bus</span>
-      </a></li>
-      <li><a href="/docs/systems/memory">
-        <strong>Low-level code</strong>
-        <span>Memory layout, placement on threads and cores, zero-copy I/O
-        and C bindings are available when a program asks for them and
-        absent from one that doesn't.</span>
-        <span class="surface">placement · bindings</span>
-      </a></li>
-      <li><a href="/docs/systems/webassembly">
-        <strong>WebAssembly</strong>
-        <span>The same program compiles to <code>wasm32</code> with a small
-        JS loader. The playground runs the result in the browser.</span>
-        <span class="surface">wasm32</span>
-      </a></li>
-    </ul>
-    <div class="sec-link"><a href="/examples">Example programs, and what the compiler checked about each →</a></div>
-  </section>
+        <p class="mt-5 text-base sm:text-lg leading-relaxed text-slate-600 dark:text-slate-400">
+          Hale compiles to native code without a garbage collector or a borrow
+          checker. It stays light while you're sketching, scales cleanly across
+          threads, and proves your program's invariants in Lean 4 before you ship.
+        </p>
 
-  <section class="wrap sec" aria-labelledby="alt-h">
-    <div class="frame">
-      <span class="frame-meta">docs/tutorial/job-queue</span>
-      <div class="sec-head">
-        <h2 id="alt-h">A script, then a service, then a deployment.</h2>
-        <p class="lede">
-          The job queue from the tutorial at three sizes. Each step adds a
-          block. The earlier blocks are not edited.
+        <div
+          class="mt-8 flex items-center gap-2.5 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3.5 py-2.5 font-mono text-sm"
+          role="group"
+          aria-label="Install Hale"
+        >
+          <span class="text-slate-400 select-none">$</span>
+          <span class="flex-1 min-w-0 overflow-x-auto whitespace-nowrap text-slate-800 dark:text-slate-200">
+            curl -fsSL https://hale-lang.org/install.sh | sh
+          </span>
+          <button
+            type="button"
+            class="copy-btn"
+            data-copy="curl -fsSL https://hale-lang.org/install.sh | sh"
+          >
+            copy
+          </button>
+        </div>
+
+        <div class="mt-5 flex flex-wrap items-center gap-3">
+          <a
+            href="/docs"
+            class="inline-flex items-center justify-center rounded-md bg-sky-700 hover:bg-sky-800 dark:bg-sky-400 dark:hover:bg-sky-300 px-4 py-2 text-sm font-medium text-white dark:text-slate-950 transition-colors"
+          >
+            Documentation
+          </a>
+          <a
+            href="/examples"
+            class="inline-flex items-center justify-center rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 px-4 py-2 text-sm font-medium text-slate-800 dark:text-slate-200 transition-colors"
+          >
+            Examples
+          </a>
+        </div>
+
+        <p class="mt-5 text-xs font-mono text-slate-500 dark:text-slate-400">
+          v{release.version} · Linux, macOS, static musl &amp; wasm32 ·{' '}
+          <a href="/install" class="underline underline-offset-4 hover:text-slate-800 dark:hover:text-slate-200">
+            tarballs &amp; source
+          </a>{' '}
+          · Apache-2.0
         </p>
       </div>
-      <GrowthSwitcher />
-      <div class="sec-link"><a href="/docs/tutorial/job-queue">The tutorial builds this in about thirty minutes →</a></div>
-    </div>
-  </section>
 
-  <section class="wrap sec" aria-labelledby="ladder-h">
-    <div class="sec-head">
-      <h2 id="ladder-h">How much of the language a program uses</h2>
-    </div>
-    <ol class="ladder">
-      <li><span class="rung">script</span><code>fn main()</code><p>Data, functions and control flow. A complete program with nothing else in it.</p></li>
-      <li><span class="rung">everyday</span><code>locus · std::*</code><p>Files, JSON, HTTP and tests. The level you would use Python or Node for.</p></li>
-      <li><span class="rung">service</span><code>topic · bus</code><p>Long-running loci, typed messages and supervision. The level you would use Go for.</p></li>
-      <li><span class="rung">systems</span><code>placement · bindings · claims</code><p>Layout, placement, transports and claims over the whole graph. The level you would use Rust or C++ for.</p></li>
-    </ol>
-    <p class="ladder-note">
-      This is how much of the machinery you choose to see. How large the
-      system is, its scale, is a separate axis, and the model page keeps the
-      two apart. Each level shows more of the same locus, and a function
-      written at the top compiles unchanged at the bottom. The guide has two
-      more parts that go outward: the organization that changes a program,
-      and what several programs and their people share.
-    </p>
-  </section>
+      <div class="lg:col-span-7">
+        <div class="code-tabs" data-tabs>
+          <div class="code-tablist" role="tablist" aria-label="Hale code examples">
+            <button class="code-tab" role="tab" aria-selected="true" aria-controls="panel-bus" id="tab-bus" type="button">
+              bus_shards.hl
+            </button>
+            <button class="code-tab" role="tab" aria-selected="false" aria-controls="panel-api" id="tab-api" type="button">
+              api.hl
+            </button>
+            <button class="code-tab" role="tab" aria-selected="false" aria-controls="panel-units" id="tab-units" type="button">
+              units.hl
+            </button>
+            <button class="code-tab" role="tab" aria-selected="false" aria-controls="panel-hot" id="tab-hot" type="button">
+              hot_kernel.hl
+            </button>
+            <button class="code-tab" role="tab" aria-selected="false" aria-controls="panel-claims" id="tab-claims" type="button">
+              claims.hl
+            </button>
+          </div>
 
-  <section class="wrap sec" aria-labelledby="why-h">
-    <div class="split">
-      <div class="text">
-        <h2 id="why-h">A chat room, in Hale.</h2>
-        <p style="margin-top:var(--s4)">
-          Say the service out loud. A chat room takes each message posted to
-          it and relays it to everyone in the room. The code you then write
-          in most languages looks nothing like that sentence. There is a
-          connection registry, a member list with a lock around it, a
-          broadcast loop and some async plumbing, and by the time it works
-          the idea is buried.
-        </p>
-        <p>
-          Each phrase has one place to live in Hale, in the order you said
-          it. The bus is the routing table, so with ten rooms a posted
-          message costs one delivery, and the handler never filters.
-        </p>
-        <div class="sec-link"><a href="/model">How the ownership model works →</a></div>
-      </div>
-      <div>
-        <Hale code={room} title="room.hl" kind="service" marks={roomMarks} />
-        <ul class="smap" aria-label="Each phrase of the description and the line it lives on">
-          <li data-line="r-locus"><b>a chat room</b><code>locus Room</code></li>
-          <li data-line="r-sub"><b>each message posted to it</b><code>subscribe Posted</code></li>
-          <li data-line="r-keyed"><b>in the room</b><code>keyed_by room</code></li>
-          <li data-line="r-pub"><b>relays it to everyone</b><code>publish Broadcast</code></li>
-        </ul>
-      </div>
-    </div>
-  </section>
-
-  <hr class="rule" />
-
-  <section class="wrap quote" aria-labelledby="why-now-h">
-    <h2 id="why-now-h">Why a new language in 2026</h2>
-    <p>
-      Code is written faster than it is read, and more of it is written by
-      models. The two rules that review used to enforce by hand, one owner
-      for every piece of state and no reaching sideways, are the only shape
-      this language accepts, so the enforcement moved out of review and into
-      the build. The checker reads for shape and rules. A person reads for
-      whether it is the right shape for the problem.
-    </p>
-    <div class="sec-link"><a href="/articles/what-the-hale">Why build a new language in 2026 →</a></div>
-  </section>
-
-  <hr class="rule" />
-
-  <section class="wrap sec" aria-labelledby="stairs-h">
-    <div class="sec-head">
-      <h2 id="stairs-h">The same construct, from a function to a fleet</h2>
-      <p class="lede">
-        Hale folds classes, modules, actors and services into one construct,
-        a component that owns its state and talks only through declared
-        messages. It is called a locus, and every box below is one. A value's
-        unit, a function's effects, a component's memory, an application's
-        rules and a deployment's routes are the same idea at different sizes,
-        which is why one checker can follow all of them.
-      </p>
-    </div>
-    <Unfold />
-    <div class="thesis">
-      <div>
-        <h3>An abstract systems language</h3>
-        <p>
-          A systems language lets you declare memory and layout, and checks
-          them. Hale also lets you declare the parts of a system: who owns
-          which state, what talks to what, where each part runs, what a
-          function may do, what a number counts. The compiler checks those
-          too. Units, effects, claims and targets are all declarations it
-          holds you to.
-        </p>
-      </div>
-      <div>
-        <h3>Is this Erlang's OTP with types?</h3>
-        <p>
-          The resemblance is real: components that own their state, messages
-          between them, and supervisors that decide what happens when one
-          fails. OTP finds its process graph at run time. Hale's compiler
-          knows the whole graph before the program runs, so a message on an
-          undeclared topic, a payload that does not match, or a broken rule
-          about who may reach what fails the build. A Hale program compiles to
-          a native binary with no virtual machine and no garbage collector,
-          and a message between two parts on one thread can compile to a
-          direct call. Where each part runs, on a pool, a pinned core or
-          another process, is one block in <code>main</code>.
-        </p>
-      </div>
-    </div>
-  </section>
-
-  <section class="wrap sec" aria-labelledby="deploy-h" id="deploy">
-    <div class="sec-head">
-      <h2 id="deploy-h">Placement and bindings</h2>
-      <p class="lede">
-        Five <code>main</code> blocks deploy the same two loci, Ingest and
-        Rollup. Only where they run and how <code>Samples</code> travels
-        changes.
-      </p>
-    </div>
-    <DeploymentSwitcher />
-    <p class="contract">
-      A send succeeds when the broker has accepted the message under the
-      binding's guarantee. A binding that cannot be opened fails the
-      declaring locus at birth, so no route is left that reports success
-      while dropping messages.
-    </p>
-    <div class="sec-link"><a href="/docs/services/multi-binary">Programs split across binaries →</a></div>
-  </section>
-
-  <section class="wrap sec" aria-labelledby="causal-h" id="causality">
-    <div class="sec-head">
-      <h2 id="causal-h">What the compiler sees past a publish.</h2>
-      <p class="lede">
-        A call graph ends at a publish. Hale continues through the bus,
-        through loci that republish, and into the loci that receive the
-        result.
-      </p>
-    </div>
-    <div class="proof">
-      <div>
-        <Hale code={dependency} title="report.hl" kind="systems" />
-        <p>
-          The declaration lists every subject that may transitively influence <code>Report</code>.
-          The list is complete, so anything not on it is an error.
-        </p>
-      </div>
-      <div>
-        <Hale code={dependencyDiagnostic} title="hale check" kind="dependency witness" lang="text" marks={diagnosticMarks} />
-        <p>
-          The violation names the path, including the republished subject
-          that carried the hidden dependency.
-        </p>
-      </div>
-    </div>
-    <div class="grid4" role="list" aria-label="What the compiler checks">
-      <article role="listitem"><b>Effects</b><p>syscall, block, time, entropy, env, ffi, publish, spawn, recursion and alloc, proven over the whole call graph.</p></article>
-      <article role="listitem"><b>Causal reach</b><p>What a function may cause through calls and publishes.</p></article>
-      <article role="listitem"><b>Dependency sets</b><p>What may influence a locus through its subscriptions.</p></article>
-      <article role="listitem"><b>Budgets</b><p>Numeric bounds, such as zero allocations per call.</p></article>
-    </div>
-    <div class="sec-link"><a href="/proof">Every check, with the witness it returns →</a></div>
-  </section>
-
-  <section class="wrap sec" aria-labelledby="tool-h">
-    <div class="band-box">
-      <div class="split">
-        <div class="text">
-          <h2 id="tool-h">One binary: build, run, check, verify, test, bench, fmt, doc, fetch and fleet.</h2>
-          <p style="margin-top:var(--s4)">
-            <code>hale check</code> runs a whole-project check quickly enough
-            to run as you type. The language server and the MCP server are
-            compiled into the same binary, so an editor, a CI job and a
-            coding assistant read the same diagnostic.
-          </p>
-          <div class="actions">
-            <a class="btn btn-primary" href="/tooling">The toolchain</a>
-            <a class="btn btn-ghost" href="/docs">Read the guide</a>
+          <div class="code-tabpanel" id="panel-bus" role="tabpanel" aria-labelledby="tab-bus">
+            <Hale code={tabBus} title="bus_shards.hl" foot={['keyed pub/sub + pinned core placement', 'hale check · ok']} />
+          </div>
+          <div class="code-tabpanel" id="panel-api" role="tabpanel" aria-labelledby="tab-api" hidden>
+            <Hale code={tabApi} title="api.hl" foot={['RBAC + codecs + REST/gRPC/Unix/MCP + OpenAPI & TS client codegen', 'hale check · ok']} />
+          </div>
+          <div class="code-tabpanel" id="panel-units" role="tabpanel" aria-labelledby="tab-units" hidden>
+            <Hale code={tabUnits} title="units.hl" foot={['exact rational unit algebra + explicit rounding', 'hale check · ok']} />
+          </div>
+          <div class="code-tabpanel" id="panel-hot" role="tabpanel" aria-labelledby="tab-hot" hidden>
+            <Hale code={tabHot} title="hot_kernel.hl" foot={['transitively proven 0-alloc, non-blocking, syscall-free', 'hale check · ok']} />
+          </div>
+          <div class="code-tabpanel" id="panel-claims" role="tabpanel" aria-labelledby="tab-claims" hidden>
+            <Hale code={tabClaims} title="claims.hl" foot={['7 graph, dataflow, temporal, routing & functional laws', 'hale verify · 0 findings']} />
           </div>
         </div>
-        <Hale code={failure} title="supervision.hl" kind="service" />
       </div>
     </div>
   </section>
 
-  <section class="wrap sec" aria-labelledby="limits-h" id="limits">
-    <div class="sec-head">
-      <h2 id="limits-h">What it rejects, what it misses, and where it is slower</h2>
-      <p class="lede">
-        The short version, for a reader who already writes Rust, Zig or Go.
-        The proof page shows each check with the witness it returns.
-      </p>
-    </div>
-    <div class="checks">
-      <div>
-        <h3>The build fails on</h3>
-        <ul class="facts">
-          <li><b>An undeclared topic</b><p>A publish or subscribe that names a topic nothing declares.</p></li>
-          <li><b>A payload mismatch</b><p>A publisher and a subscriber that disagree on a topic's type.</p></li>
-          <li><b>An unhandled failure</b><p>A call that can fail with no <code>or</code> saying what happens.</p></li>
-          <li><b>A broken effect or budget</b><p>A function that reaches an effect it ruled out, or allocates past its budget, with the path that does it.</p></li>
-          <li><b>A broken claim</b><p>A path the rules forbid, such as billing reaching research, returned as a counterexample.</p></li>
-          <li><b>A silent rounding</b><p>A narrowing to a coarser unit with no rounding policy.</p></li>
-        </ul>
-      </div>
-      <div>
-        <h3>It does not check</h3>
-        <ul class="facts">
-          <li><b>What a handler computes</b><p><code>+1</code> and <code>+100</code> have the same structure. Correctness of the arithmetic is your tests' job.</p></li>
-          <li><b>Time</b><p>Budgets count allocations, stack depth, blocking points, publishes and fan-out. None of them bounds latency.</p></li>
-          <li><b>Information flow</b><p>A sealed component keeps its key, and a value derived from that key is not tracked.</p></li>
-          <li><b>Calls it cannot resolve</b><p>A call through a function value is reported as unknown, a third answer beside yes and no, and a hard contract fails closed on it.</p></li>
-          <li><b>The runtime's own code</b><p>Models of its synchronization protocols are checked, and their match to the shipped C is maintained by hand.</p></li>
-        </ul>
-      </div>
-    </div>
-    <div class="sec-link"><a href="/proof">Every check, with the witness it returns →</a></div>
-    <div class="perf">
-      <h3>Against Go</h3>
-      <p class="muted">
-        Hale {perf.version} on {perfDate}, {perf.machine}, the same workload
-        shape in each language. Faster at message dispatch, JSON parsing and
-        collections; slower at plain function calls and at creating
-        components.
-      </p>
-      <div class="tbl-wrap">
-        <table class="tbl">
-          <thead><tr><th scope="col">benchmark</th><th scope="col">Hale</th><th scope="col">Go</th><th scope="col">Hale is</th></tr></thead>
-          <tbody>
-            {perf.rows.map((r) => (
-              <tr>
-                <td><code>{r.bench.split(' ')[0]}</code> <span class="muted">{r.bench.split(' ').slice(1).join(' ')}</span></td>
-                <td class="num">{r.hale}</td>
-                <td class="num">{r.go}</td>
-                <td class:list={['num', /slower/.test(r.verdict) ? 'slower' : 'faster']}>{r.verdict}{r.footnote ? ' *' : ''}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <p class="muted" style="font-size:.9rem;margin-top:var(--s3)">
-        * LLVM vectorizes that reduction and Go's compiler does not, so it
-        measures vectorization of reducible loops, and says little about loop
-        speed in general.
-      </p>
-      <p style="margin-top:var(--s4)">
-        Every component owns a memory region, so calls and spawns pay region
-        setup that message dispatch and collections amortize away. A cheaper
-        call protocol and spawn path are on the roadmap.
-      </p>
-      <div class="sec-link"><a href={perf.grid}>The full grid, with C and Rust, and how to reproduce it →</a></div>
-    </div>
-  </section>
-
-  <section class="wrap sec" aria-labelledby="dna-h" id="dna">
-    <div class="frame">
-      <span class="frame-meta">hale habitat graft . --attach &amp;&amp; hale dna dev</span>
-      <div class="sec-head">
-        <h2 id="dna-h">One program for building, running, governing and recording an application.</h2>
-        <p class="lede">
-          <code>hale habitat graft</code> generates it next to your code and
-          leaves the application untouched: people with final say, called the Board;
-          a model-backed reviewer that decides within limits they set, called
-          the Leader; the models and the budget it may use; and the parts that make each change in a sandbox, prove it
-          with the toolchain, show it to whoever holds the authority, apply
-          exactly what was approved, restart or redeploy it, and watch it. Its
-          working state lives in memory it owns, and its history is a signed,
-          append-only record there, one row per event.
+  <!-- Design Model -->
+  <section class="py-20 lg:py-24">
+    <div class="max-w-[88rem] mx-auto px-6 sm:px-10 lg:px-12">
+      <div class="max-w-2xl">
+        <h2 class="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+          How the pieces fit together
+        </h2>
+        <p class="mt-3 text-base leading-relaxed text-slate-600 dark:text-slate-400">
+          Memory lifetimes, thread boundaries, message routing, and side effects
+          are part of the language rather than conventions left to libraries.
         </p>
       </div>
-      <Terminal code={session} kind="the demo application, editor on scripted models" />
-      <div class="grid4" role="list" aria-label="What one review shows">
-        <article role="listitem"><b>Source diff</b><p>The candidate commit against the baseline, as git shows it.</p></article>
-        <article role="listitem"><b>Structural diff</b><p><code>hale model diff</code>: what changed in the program's shape. Who talks to whom, which effects are reached, whether a rule went from holding to violated.</p></article>
-        <article role="listitem"><b>Evidence</b><p>check, verify, test, the fleet it would deploy and a rehearsed rollback, each kept under its own hash and pinned to the commit.</p></article>
-        <article role="listitem"><b>Verdict</b><p>The Leader decides inside the grant, with its reasoning and cost on the record. The Board decides outside it, or when the law, an effect or the fleet's shape moves, and the Board is people.</p></article>
-      </div>
-      <h3 style="margin:var(--s12) 0 var(--s4)">What it needs, and what it does not claim</h3>
-      <ul class="nots">
-        <li><b>git</b><p>The code and every candidate change live in the repository. Alone on one machine no remote is needed. A team, or nodes, need one.</p></li>
-        <li><b>docker compose</b><p>The habitat, <code>hale habitat up</code>, runs each organism's services: Postgres for its working state and record, NATS for messaging between its parts, Prometheus for monitoring, and a Forgejo forge where reviews become pull requests.</p></li>
-        <li><b>A model</b><p>A models provider grafted into the habitat, a key in the vault, ollama on your PATH, or a coding harness on it. DNA still runs without one; the Leader cannot decide anything, and every review waits for you.</p></li>
-        <li><b>Every change waits</b><p>Each waits for a verdict, the Leader's inside its grant or the Board's. A restart is a restart. Live state does not carry across.</p></li>
-        <li><b>A blind spot</b><p>The structural view cannot see what a handler computes. A <code>+1</code> becoming <code>+100</code> is invisible to it, so the source diff is never optional, for people or for the Leader.</p></li>
-        <li><b>Shared infrastructure</b><p>The habitat runs on your machine or on machines on your LAN; a hosted profile and sharing between organizations' records are designed and partly built. <a href="/dna#habitat">The DNA page</a> says which pieces are in the tree.</p></li>
-      </ul>
-      <div class="sec-link"><a href="/docs/dna">DNA in the guide →</a> &nbsp;·&nbsp; <a href="/dna">DNA on one page →</a></div>
-    </div>
-  </section>
 
-  <section class="wrap sec" aria-labelledby="nots-h">
-    <div class="sec-head">
-      <h2 id="nots-h">What it is not.</h2>
-    </div>
-    <ul class="nots">
-      <li><b>1.0</b><p>Version {release.minor} is a prerelease. Until 1.0 any release may change the language, the standard library and the artifact formats, with no deprecation window; every break is listed under its release's Breaking heading with a one-line migration. <a href="https://github.com/hale-lang/hale/blob/main/STABILITY.md">The stability policy.</a></p></li>
-      <li><b>A substitute for design</b><p>One owner and declared channels give software its form. The substance, where the seams go, is still the whole job, and a locus-shaped program can still have every seam in the wrong place.</p></li>
-      <li><b>A reason to split everything</b><p>A script is one locus. Add a second when there is a real seam, and not before.</p></li>
-    </ul>
-  </section>
-
-  <section class="wrap sec" aria-labelledby="open-h">
-    <div class="sec-head">
-      <h2 id="open-h">Built in the open</h2>
-      <p class="lede">
-        The compiler, the runtime, the libraries and this site are public,
-        and so is every change to them.
-      </p>
-    </div>
-    <div class="split">
-      <div>
-        <ReleaseList count={5} />
-      </div>
-      <div class="grid4 two">
-        <a href="https://github.com/hale-lang/hale/blob/main/CHANGELOG.md"><strong>Changelog</strong><span>Every change, release by release.</span></a>
-        <a href="https://github.com/hale-lang/hale/pulls?q=is%3Apr"><strong>Pull requests</strong><span>Each change with its review, open and merged.</span></a>
-        <a href="https://github.com/hale-lang/hale/issues"><strong>Issues</strong><span>What is reported, planned and open.</span></a>
-        <a href="https://github.com/hale-lang/bench"><strong>Benchmarks</strong><span>The full grid and how to reproduce it.</span></a>
-        <a href="/proof"><strong>Verification</strong><span>Every check the compiler runs, with the witness it returns.</span></a>
-        <a href="/articles"><strong>Articles</strong><span>Changes to the language, written in context.</span></a>
+      <div class="mt-12 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-12 gap-y-11">
+        {mechanics.map((m) => (
+          <div class="flex flex-col">
+            <h3 class="text-base font-semibold text-slate-900 dark:text-slate-100">
+              {m.title}
+            </h3>
+            <p class="mt-2 text-[0.94rem] leading-relaxed text-slate-600 dark:text-slate-400 flex-1">
+              {m.body}
+            </p>
+            <a
+              href={m.href}
+              class="mt-3 inline-flex items-center text-sm font-medium text-sky-700 dark:text-sky-400 hover:underline underline-offset-4"
+            >
+              {m.link}
+            </a>
+          </div>
+        ))}
       </div>
     </div>
   </section>
 
-  <hr class="rule" />
+  <!-- Static Verification Witness -->
+  <section class="py-20 lg:py-24 bg-slate-50/70 dark:bg-slate-900/35 border-y border-slate-200 dark:border-slate-800">
+    <div class="max-w-[88rem] mx-auto px-6 sm:px-10 lg:px-12">
+      <div class="max-w-2xl">
+        <h2 class="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+          Architectural drift fails the build
+        </h2>
+        <p class="mt-3 text-base leading-relaxed text-slate-600 dark:text-slate-400">
+          <code>hale check</code> resolves direct calls and pub/sub routes into one
+          graph. When an upstream change quietly couples a component to an
+          unauthorized feed, the compiler prints the shortest path that broke the rule.
+        </p>
+      </div>
 
-  <section class="wrap cta" aria-labelledby="cta-h">
-    <div class="text">
-      <h2 id="cta-h">Try it in the browser.</h2>
-      <p class="lede">
-        The playground runs the same compiler you would install. The tour
-        starts with a script and ends with a program split across processes.
-      </p>
-      <div class="actions">
-        <a class="btn btn-primary" href="/playground">Open the playground</a>
-        <a class="btn btn-ghost" href="/model">Read the model</a>
+      <div class="mt-10 grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+        <Hale code={witness} title="report.hl" foot={['closed upstream dependency contract', 'declared on locus']} />
+        <Hale code={witnessDiag} title="hale check" lang="text" marks={{ warn: [1, 8] }} foot={['transitive bus republisher caught', 'exit 1']} copy={false} />
       </div>
     </div>
   </section>
-</Base>
 
-<script>
-  // Copy the install line; fall back to selecting it where the clipboard
-  // is refused.
-  document.querySelectorAll<HTMLButtonElement>('[data-copy]').forEach((b) => {
-    b.addEventListener('click', () => {
-      const text = b.dataset.copy ?? '';
-      navigator.clipboard?.writeText(text).then(
-        () => { b.textContent = 'copied'; setTimeout(() => (b.textContent = 'copy'), 1600); },
-        () => {
-          const cmd = b.parentElement?.querySelector('.cmd');
-          if (!cmd) return;
-          const r = document.createRange();
-          r.selectNodeContents(cmd);
-          const s = getSelection();
-          s?.removeAllRanges();
-          s?.addRange(r);
-        },
-      );
+  <!-- Footprint, Reasoning Load & Runtime Speed -->
+  <section class="py-20 lg:py-24">
+    <div class="max-w-[88rem] mx-auto px-6 sm:px-10 lg:px-12 grid grid-cols-1 xl:grid-cols-12 gap-14 xl:gap-16 items-start">
+      <!-- Left: Footprint & Cognitive Load vs Rust -->
+      <div class="xl:col-span-7">
+        <h2 class="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+          9,192 total lines of code vs. 3.54 million
+        </h2>
+        <p class="mt-3 text-[0.95rem] leading-relaxed text-slate-600 dark:text-slate-400">
+          In a controlled 45-minute build of the same verified Postgres and NATS
+          accounting service using <code>claude-opus-5.5</code> and an identical
+          prompt, Hale finished under 10k total non-stdlib lines and used 58%
+          fewer thinking tokens per turn than Rust, despite having{' '}
+          <strong class="font-semibold text-slate-900 dark:text-slate-100">zero presence</strong>{' '}
+          in the model's training data.
+        </p>
+
+        <div class="mt-6 overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+          <table class="w-full text-sm text-left">
+            <thead class="bg-slate-50 dark:bg-slate-900/70 text-xs font-mono uppercase text-slate-500 border-b border-slate-200 dark:border-slate-800">
+              <tr>
+                <th class="py-3 px-4 font-semibold">Metric (same prompt &amp; model)</th>
+                <th class="py-3 px-4 font-semibold">Hale</th>
+                <th class="py-3 px-4 font-semibold">Rust</th>
+                <th class="py-3 px-4 font-semibold">Delta</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-200/80 dark:divide-slate-800/80">
+              <tr class="bg-slate-50/70 dark:bg-slate-800/30">
+                <td class="py-3 px-4 font-medium">Total non-stdlib LOC (with deps)</td>
+                <td class="py-3 px-4 font-mono font-semibold">9,192</td>
+                <td class="py-3 px-4 font-mono text-slate-500">3,544,332</td>
+                <td class="py-3 px-4 font-mono font-semibold text-emerald-700 dark:text-emerald-400">−99.7% (386×)</td>
+              </tr>
+              <tr>
+                <td class="py-3 px-4 font-medium">Application code</td>
+                <td class="py-3 px-4 font-mono font-semibold">2,713</td>
+                <td class="py-3 px-4 font-mono text-slate-500">3,867</td>
+                <td class="py-3 px-4 font-mono font-semibold text-emerald-700 dark:text-emerald-400">−30%</td>
+              </tr>
+              <tr>
+                <td class="py-3 px-4 font-medium">Thinking tokens / turn</td>
+                <td class="py-3 px-4 font-mono font-semibold">573</td>
+                <td class="py-3 px-4 font-mono text-slate-500">1,380</td>
+                <td class="py-3 px-4 font-mono font-semibold text-emerald-700 dark:text-emerald-400">−58% (−75% p90)</td>
+              </tr>
+              <tr>
+                <td class="py-3 px-4 font-medium">Turn latency (median / mean)</td>
+                <td class="py-3 px-4 font-mono font-semibold">8.5s / 14.2s</td>
+                <td class="py-3 px-4 font-mono text-slate-500">21.6s / 57.0s</td>
+                <td class="py-3 px-4 font-mono font-semibold text-emerald-700 dark:text-emerald-400">−61% / −75%</td>
+              </tr>
+              <tr>
+                <td class="py-3 px-4 font-medium">Invariants proven</td>
+                <td class="py-3 px-4 font-mono font-semibold">6 / 6</td>
+                <td class="py-3 px-4 font-mono text-slate-500">3 / 6</td>
+                <td class="py-3 px-4 font-mono font-semibold text-emerald-700 dark:text-emerald-400">2× (57 Lean thms)</td>
+              </tr>
+              <tr>
+                <td class="py-3 px-4 font-medium">Formal proving wall-time</td>
+                <td class="py-3 px-4 font-mono font-semibold">11.4m</td>
+                <td class="py-3 px-4 font-mono text-slate-500">29.3m</td>
+                <td class="py-3 px-4 font-mono font-semibold text-emerald-700 dark:text-emerald-400">−61% (19.9k gen LOC)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p class="mt-4 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+          Keeping an entire service and its drivers under 10k lines makes Hale
+          unusually effective for smaller and locally hosted models. See the{' '}
+          <a href="/hale-context-slim.txt" class="underline underline-offset-4 hover:text-slate-800 dark:hover:text-slate-200">
+            slim context pack
+          </a>{' '}
+          and built-in <code>hale lsp</code> / <code>hale mcp</code> servers.
+        </p>
+      </div>
+
+      <!-- Right: Runtime Benchmarks vs Go -->
+      <div class="xl:col-span-5">
+        <h2 class="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+          Selected benchmarks vs. Go *
+        </h2>
+        <p class="mt-3 text-[0.95rem] leading-relaxed text-slate-600 dark:text-slate-400">
+          On message dispatch, specialized <code>@form</code> containers, and
+          vectorizable loops, Hale runs ahead of Go ({perf.machine}).
+        </p>
+
+        <div class="mt-6 overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+          <table class="w-full text-sm text-left">
+            <thead class="bg-slate-50 dark:bg-slate-900/70 text-xs font-mono uppercase text-slate-500 border-b border-slate-200 dark:border-slate-800">
+              <tr>
+                <th class="py-3 px-4 font-semibold">Benchmark</th>
+                <th class="py-3 px-4 font-semibold">Hale</th>
+                <th class="py-3 px-4 font-semibold">Go</th>
+                <th class="py-3 px-4 font-semibold">Relative</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-200/80 dark:divide-slate-800/80">
+              {winningBenchRows.map((r) => (
+                <tr>
+                  <td class="py-3.5 px-4">
+                    <span class="font-mono font-medium">{r.bench.split(' ')[0]}</span>{' '}
+                    <span class="text-xs text-slate-500">
+                      {r.bench.split(' ').slice(1).join(' ')}
+                    </span>
+                  </td>
+                  <td class="py-3.5 px-4 font-mono whitespace-nowrap">{r.hale}</td>
+                  <td class="py-3.5 px-4 font-mono whitespace-nowrap text-slate-500">{r.go}</td>
+                  <td class="py-3.5 px-4 font-mono font-semibold whitespace-nowrap text-emerald-700 dark:text-emerald-400">
+                    {r.verdict}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <p class="mt-4 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+          * Hale is faster on these architectural paths, not across every workload.
+          Full suite and harness:{' '}
+          <a href={perf.grid} class="underline underline-offset-4 hover:text-slate-800 dark:hover:text-slate-200">
+            github.com/hale-lang/bench
+          </a>.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Releases & Links -->
+  <section class="py-18 lg:py-22 bg-slate-50/70 dark:bg-slate-900/35 border-t border-slate-200 dark:border-slate-800">
+    <div class="max-w-[88rem] mx-auto px-6 sm:px-10 lg:px-12 grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-start">
+      <div class="lg:col-span-7">
+        <div class="flex items-baseline justify-between gap-4">
+          <h2 class="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+            Recent releases
+          </h2>
+          <a
+            href="https://github.com/hale-lang/hale/blob/main/CHANGELOG.md"
+            class="text-sm font-medium text-sky-700 dark:text-sky-400 hover:underline underline-offset-4"
+          >
+            Full changelog ({releases.length})
+          </a>
+        </div>
+
+        <div class="mt-4 overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/40">
+          <table class="w-full text-sm text-left">
+            <tbody class="divide-y divide-slate-200/80 dark:divide-slate-800/80">
+              {recentReleases.map((r) => (
+                <tr>
+                  <td class="py-2.5 px-4 font-mono font-medium whitespace-nowrap text-sky-700 dark:text-sky-400">
+                    v{r.version}
+                  </td>
+                  <td class="py-2.5 px-4 font-mono text-xs whitespace-nowrap text-slate-500">
+                    {r.date}
+                  </td>
+                  <td class="py-2.5 px-4 text-slate-700 dark:text-slate-300">
+                    {r.title}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="lg:col-span-5">
+        <h2 class="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+          Where to start
+        </h2>
+        <ul class="mt-4 divide-y divide-slate-200 dark:divide-slate-800 border-y border-slate-200 dark:divide-slate-800">
+          <li class="py-3.5">
+            <a href="/docs/quickstart" class="font-semibold text-sky-700 dark:text-sky-400 hover:underline underline-offset-4">
+              Quickstart &amp; first proof
+            </a>
+            <p class="mt-0.5 text-sm text-slate-600 dark:text-slate-400">
+              Install the binary, build a CLI and a sharded service, and run your first Lean 4 proof.
+            </p>
+          </li>
+          <li class="py-3.5">
+            <a href="/docs" class="font-semibold text-sky-700 dark:text-sky-400 hover:underline underline-offset-4">
+              Language manual
+            </a>
+            <p class="mt-0.5 text-sm text-slate-600 dark:text-slate-400">
+              Region memory, keyed bus routing, declarative API surfaces, unit equations, and claims.
+            </p>
+          </li>
+          <li class="py-3.5">
+            <a href="/examples" class="font-semibold text-sky-700 dark:text-sky-400 hover:underline underline-offset-4">
+              Annotated examples
+            </a>
+            <p class="mt-0.5 text-sm text-slate-600 dark:text-slate-400">
+              Runnable programs paired with captured compiler output when an invariant breaks.
+            </p>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    document.querySelectorAll<HTMLElement>('[data-tabs]').forEach((root) => {
+      const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+      const panels = Array.from(root.querySelectorAll<HTMLElement>('[role="tabpanel"]'));
+      tabs.forEach((tab) => {
+        tab.addEventListener('click', () => {
+          const targetId = tab.getAttribute('aria-controls');
+          tabs.forEach((t) => t.setAttribute('aria-selected', String(t === tab)));
+          panels.forEach((p) => {
+            p.hidden = p.id !== targetId;
+          });
+        });
+      });
     });
-  });
-
-  // The chat room: hovering a phrase lights the line it lives on.
-  document.querySelectorAll<HTMLElement>('.smap li[data-line]').forEach((li) => {
-    const line = document.getElementById(li.dataset.line ?? '');
-    if (!line) return;
-    li.addEventListener('mouseenter', () => line.classList.add('hl'));
-    li.addEventListener('mouseleave', () => line.classList.remove('hl'));
-  });
-</script>
+  </script>
+</Base>
