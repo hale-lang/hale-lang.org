@@ -3,7 +3,7 @@ import Base from '../layouts/Base.astro';
 import Hale from '../components/Hale.astro';
 import release from '../generated/release.json';
 import releases from '../generated/releases.json';
-import perf from '../generated/performance.json';
+import perf from '../data/performance.json';
 
 const tabBus = `type Event { shard: Int; bytes: Int; }
 topic Ingest { payload: Event; keyed_by shard; }

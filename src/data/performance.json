@@ -1,0 +1,65 @@
+{
+  "version": "v0.22.0",
+  "date": "2026-09-29",
+  "machine": "AMD Ryzen 7 9800X3D / x86_64 / Linux",
+  "rows": [
+    {
+      "bench": "bus_dispatch (100k typed messages)",
+      "hale": "178 µs",
+      "go": "458 µs",
+      "verdict": "2.6× faster",
+      "footnote": false
+    },
+    {
+      "bench": "json_parse (200k 7-field parses)",
+      "hale": "61.8 ms",
+      "go": "143.6 ms",
+      "verdict": "2.3× faster",
+      "footnote": false
+    },
+    {
+      "bench": "form_vec_push (500k)",
+      "hale": "671 µs",
+      "go": "2.63 ms",
+      "verdict": "3.9× faster",
+      "footnote": false
+    },
+    {
+      "bench": "form_vec_get (500k)",
+      "hale": "11.8 µs",
+      "go": "39.1 µs",
+      "verdict": "3.3× faster",
+      "footnote": false
+    },
+    {
+      "bench": "loop_overhead (100M xor-reduce)",
+      "hale": "1.79 ms",
+      "go": "19.8 ms",
+      "verdict": "11.0× faster",
+      "footnote": true
+    },
+    {
+      "bench": "fn_call (10M free-fn calls)",
+      "hale": "11.5 ms",
+      "go": "7.7 ms",
+      "verdict": "1.5× slower",
+      "footnote": false
+    },
+    {
+      "bench": "locus_instantiation (100k)",
+      "hale": "1.52 ms",
+      "go": "153 µs",
+      "verdict": "9.9× slower",
+      "footnote": false
+    },
+    {
+      "bench": "coord_with_churn (2000 children)",
+      "hale": "35.0 µs",
+      "go": "2.0 µs",
+      "verdict": "17.5× slower",
+      "footnote": false
+    }
+  ],
+  "source": "https://github.com/hale-lang/hale#readme",
+  "grid": "https://github.com/hale-lang/bench"
+}

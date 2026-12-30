@@ -46,15 +46,13 @@ jobs:
 
       # The RELEASED compiler, not a build of _hale@main: the site's
       # snippets should compile with the toolchain a visitor can install
-      # today. Version comes from the release.json sync-docs just derived.
+      # today. Falls back to the latest published v* GitHub Release if
+      # Cargo.toml on main is ahead of published releases.
       - name: Fetch the hale compiler
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          v=$(node -p "require('./src/generated/release.json').version")
-          asset="hale-v${v}-x86_64-unknown-linux-gnu.tar.gz"
-          curl -fsSL --retry 3 -o hale.tar.gz \
-            "https://github.com/hale-lang/hale/releases/download/v${v}/${asset}"
-          mkdir -p .hale-bin
-          tar -xzf hale.tar.gz -C .hale-bin
+          node scripts/fetch-hale.mjs
           echo "$PWD/.hale-bin" >> "$GITHUB_PATH"
       - run: hale --version
 
@@ -70,7 +68,7 @@ jobs:
       # The gate: compiles every Hale snippet, checks every fleet plan,
       # crawls internal links and anchors, diffs the package catalogue
       # against pond, and lints the prose. See scripts/check-site.mjs.
-      - run: node scripts/check-site.mjs --pond _pond
+      - run: node scripts/check-site.mjs --hale .hale-bin/hale --pond _pond
 
       # The installer against fake releases served on the loopback: a
       # throwaway key signs a fake toolchain; a good signature installs, a

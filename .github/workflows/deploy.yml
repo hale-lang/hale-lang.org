@@ -1,10 +1,9 @@
 # Build the Astro site and deploy to GitHub Pages (hale-lang.org).
 #
-# The docs are NOT authored here: every build checks out hale-lang/hale
-# and syncs the Book (docs/src) + spec into the content collection, and
-# regenerates the agent context packs. hale is the single source of
-# truth. hale's site-deploy workflow dispatches this one whenever a
-# docs-bearing push lands there, so the site tracks the repo push-to-push.
+# Documentation pages live in src/content/docs/. Every build checks out
+# hale-lang/hale + hale-lang/pond to sync release metadata and regenerate
+# the agent context packs, then verifies all snippets against the latest
+# published Hale release before publishing to GitHub Pages.
 name: deploy
 
 on:
@@ -44,16 +43,13 @@ jobs:
 
       # The RELEASED compiler, deliberately, not a build of _hale@main: the
       # site's snippets should compile with the toolchain a visitor can
-      # actually install today. Version comes from the same release.json
-      # sync-docs just derived, so the gate and the page agree.
+      # actually install today. Falls back to the latest published v* GitHub
+      # Release if Cargo.toml on main is ahead of published releases.
       - name: Fetch the hale compiler
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          v=$(node -p "require('./src/generated/release.json').version")
-          asset="hale-v${v}-x86_64-unknown-linux-gnu.tar.gz"
-          curl -fsSL --retry 3 -o hale.tar.gz \
-            "https://github.com/hale-lang/hale/releases/download/v${v}/${asset}"
-          mkdir -p .hale-bin
-          tar -xzf hale.tar.gz -C .hale-bin
+          node scripts/fetch-hale.mjs
           echo "$PWD/.hale-bin" >> "$GITHUB_PATH"
       - run: hale --version
 
@@ -70,7 +66,7 @@ jobs:
       # This is what makes the site's claims about the compiler answerable
       # BY the compiler — see scripts/check-site.mjs for what it checks and
       # for the defect that prompted it.
-      - run: node scripts/check-site.mjs --pond _pond
+      - run: node scripts/check-site.mjs --hale .hale-bin/hale --pond _pond
 
       - run: npx astro check
 
