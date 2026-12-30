@@ -7,7 +7,40 @@ tier: "stable"
 
 Hale is an ahead-of-time compiled systems and service programming language targeting LLVM 18 (native Linux/macOS binaries) and freestanding WebAssembly (`wasm32`).
 
-Most compiled languages stop verifying your program at function signatures. Thread ownership, arena lifetimes, pub/sub message topologies, retry policies, and privilege boundaries live in library conventions that the typechecker cannot see. Hale brings those structural boundaries into the language grammar so the compiler can optimize across them and prove whole-program properties—discharging self-contained **Lean 4** theorems down to the linked binary without manual proof scripts.
+Most compiled languages stop verifying your program at function signatures. Thread ownership, arena lifetimes, pub/sub message topologies, retry policies, and privilege boundaries live in library conventions that the typechecker cannot see. Hale brings those structural boundaries into the language grammar so the compiler can optimize across them and prove whole-program properties.
+
+<div class="not-prose my-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/60 p-4 sm:p-5 font-mono">
+  <div class="max-w-xs mx-auto rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-900 px-3.5 py-2 text-center">
+    <div class="text-xs font-semibold text-slate-900 dark:text-slate-100">main locus App</div>
+    <div class="text-[10.5px] text-slate-500 dark:text-slate-400">root supervisor · placement · claims</div>
+  </div>
+  <div class="my-2 text-center text-[10.5px] text-slate-400 dark:text-slate-500">↓ owns children in single-parent tree (params)</div>
+  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-[11px]">
+    <div class="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/80 p-3">
+      <div class="font-semibold text-slate-900 dark:text-slate-100">locus Ingress</div>
+      <div class="mt-1 text-slate-600 dark:text-slate-400">private 64 KiB arena</div>
+      <div class="text-[10px] text-slate-500">async_io fiber pool</div>
+    </div>
+    <div class="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/80 p-3">
+      <div class="font-semibold text-slate-900 dark:text-slate-100">locus Worker (0)</div>
+      <div class="mt-1 text-slate-600 dark:text-slate-400">private 64 KiB arena</div>
+      <div class="text-[10px] text-sky-700 dark:text-sky-400">pinned(core = 0) · no locks</div>
+    </div>
+    <div class="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/80 p-3">
+      <div class="font-semibold text-slate-900 dark:text-slate-100">locus Worker (1)</div>
+      <div class="mt-1 text-slate-600 dark:text-slate-400">private 64 KiB arena</div>
+      <div class="text-[10px] text-sky-700 dark:text-sky-400">pinned(core = 1) · no locks</div>
+    </div>
+  </div>
+  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 py-2 text-[10.5px] text-center text-sky-700 dark:text-sky-400">
+    <div>↓ publish (Events &lt;- e)</div>
+    <div>↑ subscribe (key == 0)</div>
+    <div>↑ subscribe (key == 1)</div>
+  </div>
+  <div class="rounded-lg border border-sky-500/50 bg-sky-50/90 dark:bg-sky-950/40 px-3.5 py-2.5 text-center text-[11px] text-sky-950 dark:text-sky-200">
+    <span class="font-semibold">topic Events &#123; keyed_by shard &#125;</span> · direct call (same thread) · lock-free MPSC ring (across cores) · shm/TCP/NATS (fleet)
+  </div>
+</div>
 
 ## The Four Structural Decisions
 
@@ -49,6 +82,8 @@ At every `main locus` (and multi-binary `fleet locus`), `hale check` extracts a 
 - **Effect & allocation budgets**: `@no_syscall`, `@no_block`, `@deterministic`, and `@budget(alloc_per_call = 0)` are verified transitively across all callees.
 - **Architectural, taint & temporal claims**: `claims { ... }` blocks verify privilege mediation (`forbid reaches(...) avoiding ...`), explicit field-level taint non-interference (`forbid flows(Request.token, args(audit))`), symbolic shard bijections (`cover keys`), lossless route configuration (`require no_silent_loss`), and inductive bus transition-system invariants (`require always`).
 - **Functional specs & binary proofs**: `require ensures`, `refines`, `invariant`, and `exactly_once` generate self-contained Lean 4 packages (`hale verify --lean`) with **zero user-written tactics**. Passing `--lean-artifact` extends proofs down to decoded x86-64, ARM64, and Wasm32 machine instructions.
+
+> **If you never open Lean:** You do not need Lean installed to run `hale check`, `hale test`, or `hale build`. Topology rules, `@effects` budgets, field-level taint checks, and shard key coverage run natively inside `hale check` in milliseconds. `hale verify --lean` is strictly opt-in when you want mathematical proofs of stateful or arithmetic contracts, and requires zero Lean code from you.
 
 See [Topology, Dataflow & Temporal Claims](/docs/claims) and [Functional Specs & Lean 4 Proofs](/docs/lean-proofs).
 

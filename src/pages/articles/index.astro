@@ -1,0 +1,72 @@
+---
+import { getCollection } from 'astro:content';
+import Base from '../../layouts/Base.astro';
+import { groupArticles } from '../../lib/articles';
+
+const groups = groupArticles(await getCollection('articles'));
+---
+<Base
+  title="Articles"
+  description="Essays and technical deep-dives on Hale's ownership model, region memory, zero-copy bus, and verification architecture."
+>
+  <main class="max-w-[88rem] mx-auto px-6 sm:px-10 lg:px-12 py-14 lg:py-20">
+    <div class="max-w-2xl">
+      <h1 class="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+        Articles
+      </h1>
+      <p class="mt-4 text-base sm:text-lg leading-relaxed text-slate-600 dark:text-slate-400">
+        Essays and technical write-ups on how Hale works under the hood. Every
+        piece states its authorship explicitly in frontmatter so readers never
+        have to guess whether prose was written by hand or by a model.
+      </p>
+    </div>
+
+    <div class="mt-12 space-y-14">
+      {groups.map((group) => (
+        <section>
+          <h2 class="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 pb-3 border-b border-slate-200 dark:border-slate-800">
+            {group.name}
+          </h2>
+
+          <ul class="divide-y divide-slate-200/80 dark:divide-slate-800/80">
+            {group.posts.map((post) => (
+              <li class="py-5">
+                <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1.5">
+                  {group.isSeries && (
+                    <span class="font-mono text-xs font-semibold text-slate-400 dark:text-slate-500">
+                      Part {post.data.part}
+                    </span>
+                  )}
+                  <a
+                    href={`/articles/${post.id}`}
+                    class="text-base sm:text-lg font-semibold text-sky-700 dark:text-sky-400 hover:underline underline-offset-4"
+                  >
+                    {post.data.title}
+                  </a>
+                  {post.data.version && (
+                    <span class="rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-1.5 py-0.5 font-mono text-[0.7rem] text-slate-500 dark:text-slate-400">
+                      {post.data.version}
+                    </span>
+                  )}
+                  <span
+                    class:list={[
+                      'rounded px-1.5 py-0.5 font-mono text-[0.7rem]',
+                      post.data.authorship === 'human'
+                        ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border border-emerald-200/80 dark:border-emerald-800/60'
+                        : 'bg-slate-100 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400',
+                    ]}
+                  >
+                    {post.data.authorship === 'human' ? 'written by hand' : 'written by a model'}
+                  </span>
+                </div>
+                <p class="mt-1.5 max-w-4xl text-sm leading-relaxed text-slate-600 dark:text-slate-400">
+                  {post.data.summary}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </div>
+  </main>
+</Base>

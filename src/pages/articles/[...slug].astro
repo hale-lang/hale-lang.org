@@ -1,0 +1,118 @@
+---
+import { getCollection, render } from 'astro:content';
+import Base from '../../layouts/Base.astro';
+import ArticleNav from '../../components/ArticleNav.astro';
+import type { ArticleEntry } from '../../lib/articles';
+
+export async function getStaticPaths() {
+  const posts: ArticleEntry[] = await getCollection('articles');
+  return posts.map((post) => ({
+    params: { slug: post.id },
+    props: { post },
+  }));
+}
+
+interface Props {
+  post: ArticleEntry;
+}
+const { post } = Astro.props;
+const { Content } = await render(post);
+
+const all: ArticleEntry[] = await getCollection('articles');
+const siblings = post.data.series
+  ? all
+      .filter((p) => p.data.series === post.data.series)
+      .sort((a, b) => (a.data.part ?? 0) - (b.data.part ?? 0))
+  : [];
+const here = siblings.findIndex((p) => p.id === post.id);
+const prev = here > 0 ? siblings[here - 1] : undefined;
+const next = here >= 0 && here < siblings.length - 1 ? siblings[here + 1] : undefined;
+---
+<Base title={post.data.title} description={post.data.summary}>
+  <div class="max-w-[88rem] mx-auto px-6 sm:px-10 lg:px-12 py-10 lg:py-14 grid grid-cols-1 lg:grid-cols-[17rem_minmax(0,1fr)] gap-10 lg:gap-14 items-start">
+    <aside class="hidden lg:block sticky top-20 max-h-[calc(100vh-6rem)] overflow-y-auto pr-2">
+      <ArticleNav current={post.id} />
+    </aside>
+
+    <article class="min-w-0 max-w-3xl">
+      <div class="mb-3 flex flex-wrap items-center gap-2 font-mono text-xs text-slate-500 dark:text-slate-400">
+        <span>
+          {post.data.kind === 'announcement'
+            ? 'Announcement'
+            : post.data.kind === 'post'
+              ? 'Essay'
+              : 'Technical article'}
+        </span>
+        {post.data.version && (
+          <>
+            <span>·</span>
+            <span>{post.data.version}</span>
+          </>
+        )}
+        <span>·</span>
+        <span
+          class:list={[
+            'rounded px-1.5 py-0.5',
+            post.data.authorship === 'human'
+              ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border border-emerald-200/80 dark:border-emerald-800/60'
+              : 'bg-slate-100 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400',
+          ]}
+        >
+          {post.data.authorship === 'human' ? 'written by hand' : 'written by a model'}
+        </span>
+      </div>
+
+      {post.data.series && (
+        <p class="mb-2 text-sm font-medium text-sky-700 dark:text-sky-400">
+          {post.data.series} · Part {post.data.part} of {siblings.length}
+        </p>
+      )}
+
+      <h1 class="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+        {post.data.title}
+      </h1>
+
+      <div class="mt-8 prose prose-slate dark:prose-invert max-w-none">
+        <Content />
+      </div>
+
+      {(prev || next) && (
+        <nav
+          aria-label="Series navigation"
+          class="mt-12 pt-8 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-4"
+        >
+          {prev ? (
+            <a
+              href={`/articles/${prev.id}`}
+              class="rounded-lg border border-slate-200 dark:border-slate-800 p-4 hover:border-sky-500/60 transition-colors"
+            >
+              <span class="block font-mono text-xs text-slate-500">← Previous</span>
+              <span class="mt-1 block font-semibold text-slate-900 dark:text-slate-100">
+                {prev.data.title}
+              </span>
+            </a>
+          ) : (
+            <div />
+          )}
+          {next && (
+            <a
+              href={`/articles/${next.id}`}
+              class="rounded-lg border border-slate-200 dark:border-slate-800 p-4 text-right hover:border-sky-500/60 transition-colors"
+            >
+              <span class="block font-mono text-xs text-slate-500">Next →</span>
+              <span class="mt-1 block font-semibold text-slate-900 dark:text-slate-100">
+                {next.data.title}
+              </span>
+            </a>
+          )}
+        </nav>
+      )}
+
+      <div class="mt-10 pt-6 border-t border-slate-200 dark:border-slate-800 lg:hidden">
+        <a href="/articles" class="text-sm font-medium text-sky-700 dark:text-sky-400 hover:underline underline-offset-4">
+          ← All articles
+        </a>
+      </div>
+    </article>
+  </div>
+</Base>

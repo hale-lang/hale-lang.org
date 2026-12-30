@@ -1,0 +1,54 @@
+---
+import { getCollection } from 'astro:content';
+import { groupArticles } from '../lib/articles';
+
+interface Props {
+  current: string;
+}
+const { current } = Astro.props;
+const groups = groupArticles(await getCollection('articles'));
+---
+<nav aria-label="Articles" class="space-y-6">
+  <div>
+    <a
+      href="/articles"
+      class="inline-flex items-center gap-1.5 text-xs font-mono font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
+    >
+      ← All articles
+    </a>
+  </div>
+
+  {groups.map((group) => (
+    <div>
+      <h3 class="px-2.5 mb-1.5 font-mono text-[0.7rem] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+        {group.name}
+      </h3>
+      <ul class="space-y-0.5">
+        {group.posts.map((post) => {
+          const active = post.id === current;
+          return (
+            <li>
+              <a
+                href={`/articles/${post.id}`}
+                aria-current={active ? 'page' : undefined}
+                class:list={[
+                  'flex items-baseline gap-2 rounded-md px-2.5 py-1.5 text-[0.84rem] leading-snug transition-colors',
+                  active
+                    ? 'bg-sky-50 dark:bg-sky-400/10 font-semibold text-sky-700 dark:text-sky-400'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100/70 dark:hover:bg-slate-800/50',
+                ]}
+              >
+                {group.isSeries && (
+                  <span class="font-mono text-xs text-slate-400 dark:text-slate-500 shrink-0">
+                    {post.data.part}.
+                  </span>
+                )}
+                <span>{post.data.title}</span>
+              </a>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  ))}
+</nav>

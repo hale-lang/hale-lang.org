@@ -1,0 +1,191 @@
+---
+interface Props {
+  caption?: string;
+}
+const {
+  caption = 'Each locus owns a private bump arena and executes single-threaded. Independent loci exchange typed values over a keyed topic bus whose transport is chosen in placement, outside handler code.',
+} = Astro.props;
+---
+<figure class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/60 p-5 sm:p-7 shadow-xs">
+  <!-- Row 1: Root Supervisor -->
+  <div class="max-w-sm mx-auto rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-900 px-4 py-2.5 text-center font-mono">
+    <div class="text-xs sm:text-[13px] font-semibold text-slate-900 dark:text-slate-100">
+      main locus App
+    </div>
+    <div class="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+      root arena · on_failure supervisor · claims
+    </div>
+  </div>
+
+  <!-- Connector: Single-parent ownership tree -->
+  <div class="hidden md:block relative h-10 w-full select-none" aria-hidden="true">
+    <svg viewBox="0 0 900 40" preserveAspectRatio="none" class="w-full h-full">
+      <path
+        d="M 450 0 L 450 18 M 145 18 L 755 18 M 145 18 L 145 36 M 450 18 L 450 36 M 755 18 L 755 36"
+        fill="none"
+        stroke-dasharray="4 3"
+        stroke-width="1.5"
+        class="stroke-slate-400 dark:stroke-slate-600"
+      />
+      <polygon points="145,40 141,33 149,33" class="fill-slate-400 dark:fill-slate-500" />
+      <polygon points="450,40 446,33 454,33" class="fill-slate-400 dark:fill-slate-500" />
+      <polygon points="755,40 751,33 759,33" class="fill-slate-400 dark:fill-slate-500" />
+    </svg>
+    <span class="absolute left-[31%] top-[45%] -translate-x-1/2 -translate-y-1/2 rounded bg-white dark:bg-slate-950 px-2 font-mono text-[10px] text-slate-400 dark:text-slate-500">
+      owns child (params)
+    </span>
+    <span class="absolute left-[69%] top-[45%] -translate-x-1/2 -translate-y-1/2 rounded bg-white dark:bg-slate-950 px-2 font-mono text-[10px] text-slate-400 dark:text-slate-500">
+      owns children (params)
+    </span>
+  </div>
+
+  <!-- Row 2: Isolated Child Loci -->
+  <div class="mt-3 md:mt-0 grid grid-cols-1 md:grid-cols-3 gap-4 font-mono">
+    <!-- Ingress -->
+    <div class="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-900/80 p-3.5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span class="text-xs font-semibold text-slate-900 dark:text-slate-100">
+          locus Ingress
+        </span>
+        <span class="rounded bg-slate-200/70 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-600 dark:text-slate-300">
+          async_io pool
+        </span>
+      </div>
+      <div class="mt-2.5 space-y-1.5 text-[11px]">
+        <div class="rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-slate-700 dark:text-slate-300">
+          private bump arena (64 KiB)
+        </div>
+        <div class="rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-slate-500 dark:text-slate-400">
+          fn scratch frame (freed on return)
+        </div>
+      </div>
+    </div>
+
+    <!-- Worker 0 -->
+    <div class="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-900/80 p-3.5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span class="text-xs font-semibold text-slate-900 dark:text-slate-100">
+          locus Worker (0)
+        </span>
+        <span class="rounded bg-sky-100/80 dark:bg-sky-950/70 border border-sky-300/60 dark:border-sky-800/70 px-1.5 py-0.5 text-[10px] text-sky-800 dark:text-sky-300">
+          pinned(core = 0)
+        </span>
+      </div>
+      <div class="mt-2.5 space-y-1.5 text-[11px]">
+        <div class="rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-slate-700 dark:text-slate-300">
+          private bump arena (no locks)
+        </div>
+        <div class="rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-slate-500 dark:text-slate-400">
+          single-threaded self · @form
+        </div>
+      </div>
+    </div>
+
+    <!-- Worker 1 -->
+    <div class="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-900/80 p-3.5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span class="text-xs font-semibold text-slate-900 dark:text-slate-100">
+          locus Worker (1)
+        </span>
+        <span class="rounded bg-sky-100/80 dark:bg-sky-950/70 border border-sky-300/60 dark:border-sky-800/70 px-1.5 py-0.5 text-[10px] text-sky-800 dark:text-sky-300">
+          pinned(core = 1)
+        </span>
+      </div>
+      <div class="mt-2.5 space-y-1.5 text-[11px]">
+        <div class="rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-slate-700 dark:text-slate-300">
+          private bump arena (no locks)
+        </div>
+        <div class="rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-slate-500 dark:text-slate-400">
+          single-threaded self · @form
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Connector: Publish & Subscribe arrows (clean gap above topic bar) -->
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-4 py-2.5 font-mono text-[11px]" aria-hidden="true">
+    <div class="flex items-center justify-center gap-2 text-sky-700 dark:text-sky-400 font-semibold">
+      <svg viewBox="0 0 16 24" class="w-3.5 h-5 shrink-0" fill="none">
+        <line x1="8" y1="1" x2="8" y2="18" stroke="currentColor" stroke-width="2" />
+        <polygon points="8,23 3.5,16 12.5,16" fill="currentColor" />
+      </svg>
+      <span>publish: Ingest &lt;- Event</span>
+    </div>
+    <div class="flex items-center justify-center gap-2 text-sky-700 dark:text-sky-400">
+      <svg viewBox="0 0 16 24" class="w-3.5 h-5 shrink-0" fill="none">
+        <line x1="8" y1="23" x2="8" y2="6" stroke="currentColor" stroke-width="2" />
+        <polygon points="8,1 3.5,8 12.5,8" fill="currentColor" />
+      </svg>
+      <span>subscribe where key == 0</span>
+    </div>
+    <div class="flex items-center justify-center gap-2 text-sky-700 dark:text-sky-400">
+      <svg viewBox="0 0 16 24" class="w-3.5 h-5 shrink-0" fill="none">
+        <line x1="8" y1="23" x2="8" y2="6" stroke="currentColor" stroke-width="2" />
+        <polygon points="8,1 3.5,8 12.5,8" fill="currentColor" />
+      </svg>
+      <span>subscribe where key == 1</span>
+    </div>
+  </div>
+
+  <!-- Row 3: Keyed Topic Bus Rail -->
+  <div class="rounded-lg border border-sky-500/50 dark:border-sky-500/45 bg-sky-50/90 dark:bg-sky-950/40 px-4 py-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-1.5 font-mono">
+    <span class="text-xs font-semibold text-sky-950 dark:text-sky-200">
+      topic Ingest &#123; payload: Event; keyed_by shard; &#125;
+    </span>
+    <span class="text-[11px] text-sky-800/85 dark:text-sky-300/85">
+      zero shared pointers · payload promoted into receiver arena
+    </span>
+  </div>
+
+  <!-- Row 4: Orthogonal Placement Lowering -->
+  <div class="mt-5 pt-4 border-t border-slate-200/80 dark:border-slate-800/80">
+    <div class="text-xs text-slate-500 dark:text-slate-400">
+      Same publish statement (<code>Ingest &lt;- e</code>) lowers by{' '}
+      <code>placement</code> without changing handler code:
+    </div>
+
+    <div class="mt-3 grid grid-cols-1 md:grid-cols-3 gap-3.5 font-mono">
+      <div class="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/55 px-3.5 py-3">
+        <div class="text-[11.5px] font-semibold text-slate-900 dark:text-slate-100">
+          1. Same cooperative thread
+        </div>
+        <div class="mt-1 text-[11px] text-emerald-700 dark:text-emerald-400">
+          → Direct function call
+        </div>
+        <div class="mt-1 text-[10.5px] text-slate-500 dark:text-slate-400">
+          Devirtualized dispatch · 0 ring hops
+        </div>
+      </div>
+
+      <div class="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/55 px-3.5 py-3">
+        <div class="text-[11.5px] font-semibold text-slate-900 dark:text-slate-100">
+          2. Pinned cores / thread pools
+        </div>
+        <div class="mt-1 text-[11px] text-emerald-700 dark:text-emerald-400">
+          → Lock-free Vyukov MPSC ring
+        </div>
+        <div class="mt-1 text-[10.5px] text-slate-500 dark:text-slate-400">
+          Cache-isolated cores · arena handoff
+        </div>
+      </div>
+
+      <div class="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/55 px-3.5 py-3">
+        <div class="text-[11.5px] font-semibold text-slate-900 dark:text-slate-100">
+          3. Multi-binary fleet locus
+        </div>
+        <div class="mt-1 text-[11px] text-emerald-700 dark:text-emerald-400">
+          → shm_ring · Unix · TCP · NATS
+        </div>
+        <div class="mt-1 text-[10.5px] text-slate-500 dark:text-slate-400">
+          Wire schema checked across binaries
+        </div>
+      </div>
+    </div>
+  </div>
+
+  {caption && (
+    <figcaption class="mt-4 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+      {caption}
+    </figcaption>
+  )}
+</figure>

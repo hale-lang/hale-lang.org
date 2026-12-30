@@ -221,7 +221,10 @@ async function checkLinks() {
 async function checkTypography() {
   if (!existsSync(DIST)) return;
   const pages = (await walk(DIST, (p) => p.endsWith('.html'))).filter(
-    (p) => !p.includes(`${DIST}/docs/`) && !p.includes(`${DIST}/play/`)
+    (p) =>
+      !p.includes(`${DIST}/docs/`) &&
+      !p.includes(`${DIST}/articles/`) &&
+      !p.includes(`${DIST}/play/`)
   );
 
   for (const p of pages) {

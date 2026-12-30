@@ -1,0 +1,356 @@
+---
+import Base from '../layouts/Base.astro';
+import Hale from '../components/Hale.astro';
+import ArchitectureDiagram from '../components/ArchitectureDiagram.astro';
+
+const ownershipSample = `type Order { shard: Int; cents: Int; }
+topic Orders { payload: Order; keyed_by shard; }
+
+@form(ring_buffer, cap = 256)
+locus RecentOrders {
+    capacity { pool slots of Order; }
+}
+
+locus ShardWorker {
+    params {
+        shard:  Int          = 0;
+        recent: RecentOrders = RecentOrders { };
+        volume: Int          = 0;
+    }
+    bus { subscribe Orders as apply where key == self.shard; }
+
+    fn apply(order: Order) {
+        self.recent.push(order);
+        self.volume += order.cents;
+    }
+}
+
+main locus Engine {
+    params {
+        w0: ShardWorker = ShardWorker { shard: 0 };
+        w1: ShardWorker = ShardWorker { shard: 1 };
+    }
+    bus { publish Orders; }
+    placement {
+        w0: pinned(core = 0);
+        w1: pinned(core = 1);
+    }
+
+    run() {
+        Orders <- Order { shard: 0, cents: 2400 };
+        Orders <- Order { shard: 1, cents: 9100 };
+    }
+}
+
+fn main() { Engine { }; }`;
+
+const policySample = `type Payment { account: Int; card_pan: String; cents: Int; }
+type Receipt { cents: Int; }
+topic AuditLog { payload: Receipt; }
+
+@sealed
+locus Vault {
+    params { key_id: Int = 7; }
+
+    @effects(is: { secret_use })
+    fn charge(p: Payment) -> Int {
+        return p.cents + self.key_id - self.key_id;
+    }
+}
+
+locus Checkout {
+    params { vault: Vault = Vault { }; }
+    bus { publish AuditLog; }
+
+    fn submit(p: Payment) -> Int {
+        let settled = self.vault.charge(p);
+        AuditLog <- Receipt { cents: settled };
+        return settled;
+    }
+}
+
+fn write_log(amount: Int) { println(f"settled={amount}"); }
+
+locus Auditor {
+    bus { subscribe AuditLog as on_settled; }
+    fn on_settled(r: Receipt) { write_log(r.cents); }
+}
+
+main locus App {
+    params {
+        checkout: Checkout = Checkout { };
+        auditor:  Auditor  = Auditor { };
+    }
+
+    run() {
+        let ok = self.checkout.submit(
+            Payment { account: 42, card_pan: "4111-xxxx", cents: 1500 }
+        );
+        println(f"ok={ok}");
+    }
+
+    claims {
+        // Verified natively in milliseconds during \`hale check\`:
+        pan_safe:       forbid flows(Payment.card_pan, args(loggers));
+        vault_isolated: forbid reaches(auditors, effects(secret_use));
+    }
+}
+
+group auditors = { Auditor };
+group loggers  = { write_log };
+
+fn main() { App { }; }`;
+---
+<Base
+  title="Why Hale"
+  description="Why Hale trades arbitrary shared-memory graphs for single-parent region arenas, keyed pub/sub topics, orthogonal thread placement, and compiler-enforced architectural laws."
+>
+  <main class="max-w-[88rem] mx-auto px-6 sm:px-10 lg:px-12 py-14 lg:py-20">
+    <!-- Intro -->
+    <div class="max-w-3xl">
+      <h1 class="text-3xl sm:text-4xl lg:text-[2.65rem] font-bold tracking-tight text-slate-900 dark:text-slate-50 leading-[1.12]">
+        Why Hale
+      </h1>
+      <p class="mt-5 text-base sm:text-lg leading-relaxed text-slate-600 dark:text-slate-400">
+        Mainstream backend and systems languages ask you to pick which daily tax
+        you prefer to pay: garbage-collection latency tails and convention-only
+        architecture on one side, or lifetime annotations, async function
+        coloring, and multi-million-line dependency trees on the other.
+      </p>
+      <p class="mt-4 text-base sm:text-lg leading-relaxed text-slate-600 dark:text-slate-400">
+        Hale makes a single structural trade instead. A <code>type</code> is
+        pure value data. A <code>locus</code> is a single-threaded state owner
+        backed by its own bump arena. Loci compose into a strict single-parent
+        tree and talk across threads exclusively over typed <code>topic</code>{' '}
+        routes or declarative <code>api</code> surfaces.
+      </p>
+    </div>
+
+    <!-- Architecture Diagram -->
+    <div class="mt-12">
+      <ArchitectureDiagram />
+    </div>
+
+    <!-- Tradeoff Matrix -->
+    <section class="mt-18">
+      <div class="max-w-3xl">
+        <h2 class="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+          Where Hale sits relative to Go and Rust
+        </h2>
+        <p class="mt-3 text-[0.95rem] leading-relaxed text-slate-600 dark:text-slate-400">
+          Hale is not a "better everything" language. It gives up arbitrary
+          multi-owner shared pointers so that memory reclamation, thread safety,
+          transport lowering, and whole-program verification fall out of one
+          component graph.
+        </p>
+      </div>
+
+      <div class="mt-6 overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+        <table class="w-full text-sm text-left">
+          <thead class="bg-slate-50 dark:bg-slate-900/70 text-xs font-mono uppercase text-slate-500 border-b border-slate-200 dark:border-slate-800">
+            <tr>
+              <th class="py-3.5 px-4 font-semibold w-[18%]">Dimension</th>
+              <th class="py-3.5 px-4 font-semibold w-[30%] text-slate-900 dark:text-slate-100">Hale</th>
+              <th class="py-3.5 px-4 font-semibold w-[26%]">Rust</th>
+              <th class="py-3.5 px-4 font-semibold w-[26%]">Go</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200/80 dark:divide-slate-800/80 align-top">
+            <tr>
+              <td class="py-3.5 px-4 font-medium">Memory reclamation</td>
+              <td class="py-3.5 px-4 text-slate-800 dark:text-slate-200">
+                Per-locus hierarchical bump arenas + stack scratch frames + loop subregion recycling. No GC, no lifetime annotations.
+              </td>
+              <td class="py-3.5 px-4 text-slate-600 dark:text-slate-400">
+                Affine ownership, <code>'a</code> lifetimes, <code>Arc&lt;Mutex&lt;T&gt;&gt;</code> when shared across tasks.
+              </td>
+              <td class="py-3.5 px-4 text-slate-600 dark:text-slate-400">
+                Concurrent tracing garbage collector with escape analysis.
+              </td>
+            </tr>
+            <tr>
+              <td class="py-3.5 px-4 font-medium">Concurrency &amp; sharing</td>
+              <td class="py-3.5 px-4 text-slate-800 dark:text-slate-200">
+                Single-threaded <code>locus</code> execution; zero shared mutable memory; keyed <code>topic</code> pub/sub across cores and binaries.
+              </td>
+              <td class="py-3.5 px-4 text-slate-600 dark:text-slate-400">
+                <code>Send</code> / <code>Sync</code> traits over shared memory, locks, atomics, or library channels.
+              </td>
+              <td class="py-3.5 px-4 text-slate-600 dark:text-slate-400">
+                Goroutines + channels or <code>sync.Mutex</code>; data races caught dynamically via <code>-race</code>.
+              </td>
+            </tr>
+            <tr>
+              <td class="py-3.5 px-4 font-medium">I/O &amp; function coloring</td>
+              <td class="py-3.5 px-4 text-slate-800 dark:text-slate-200">
+                Uncolored synchronous code; placing a locus on an <code>async_io</code> pool parks fibers transparently on <code>epoll</code> / <code>kqueue</code>.
+              </td>
+              <td class="py-3.5 px-4 text-slate-600 dark:text-slate-400">
+                Explicit <code>async fn</code> / <code>.await</code> state machines + external executor (e.g., Tokio).
+              </td>
+              <td class="py-3.5 px-4 text-slate-600 dark:text-slate-400">
+                Uncolored goroutines multiplexed onto runtime netpoller.
+              </td>
+            </tr>
+            <tr>
+              <td class="py-3.5 px-4 font-medium">Error handling</td>
+              <td class="py-3.5 px-4 text-slate-800 dark:text-slate-200">
+                No <code>null</code>. Mandatory call-site <code>or</code> on <code>fallible(E)</code> functions; supervisor trees (<code>on_failure</code>) for broken invariants.
+              </td>
+              <td class="py-3.5 px-4 text-slate-600 dark:text-slate-400">
+                <code>Result&lt;T, E&gt;</code> + <code>?</code> operator; <code>panic!</code> unwinds or aborts thread.
+              </td>
+              <td class="py-3.5 px-4 text-slate-600 dark:text-slate-400">
+                <code>(T, error)</code> tuple convention (ignorable); <code>nil</code> pointer panics.
+              </td>
+            </tr>
+            <tr>
+              <td class="py-3.5 px-4 font-medium">Architectural &amp; formal checks</td>
+              <td class="py-3.5 px-4 text-slate-800 dark:text-slate-200">
+                Built-in <code>claims</code> (topology, field taint, shard coverage, effect budgets) checked in <code>hale check</code>; optional automatic Lean 4 proofs.
+              </td>
+              <td class="py-3.5 px-4 text-slate-600 dark:text-slate-400">
+                Type-level invariants; external verification tools (Kani, Verus, Creusot) require separate annotations/dsls.
+              </td>
+              <td class="py-3.5 px-4 text-slate-600 dark:text-slate-400">
+                Linters and runtime tests; architecture enforced in code review.
+              </td>
+            </tr>
+            <tr>
+              <td class="py-3.5 px-4 font-medium">Service stack footprint</td>
+              <td class="py-3.5 px-4 text-slate-800 dark:text-slate-200">
+                HTTP, REST/RPC/CLI/MCP projection, JSON, TLS, metrics, LSP, and formatter ship in one binary + compact git-vendored <code>pond</code> drivers.
+              </td>
+              <td class="py-3.5 px-4 text-slate-600 dark:text-slate-400">
+                Minimal <code>std</code>; HTTP, async runtime, serialization, and CLI live in deep Crates.io dependency graphs.
+              </td>
+              <td class="py-3.5 px-4 text-slate-600 dark:text-slate-400">
+                Batteries-included <code>net/http</code>, TLS, JSON, and tooling in standard library.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Contrast 1: State & Placement -->
+    <section class="mt-18 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
+      <div class="lg:col-span-5">
+        <h2 class="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+          1. No lifetimes, no locks, no async coloring
+        </h2>
+        <p class="mt-3 text-[0.95rem] leading-relaxed text-slate-600 dark:text-slate-400">
+          In Rust, sharing mutable state across worker cores pulls you into{' '}
+          <code>Arc</code>, interior mutability, or lifetime parameters threading
+          through every struct. In Go, nothing stops two goroutines from
+          retaining a pointer to the same slice after sending it over a channel.
+        </p>
+        <p class="mt-3 text-[0.95rem] leading-relaxed text-slate-600 dark:text-slate-400">
+          In Hale, <code>ShardWorker</code> mutates <code>self.recent</code> and{' '}
+          <code>self.volume</code> directly without locks or lifetime parameters
+          because nothing outside <code>ShardWorker</code> can hold a pointer
+          into its arena. Pinning each shard to a dedicated CPU core happens in{' '}
+          <code>placement</code>—one block at the root, completely decoupled
+          from business logic.
+        </p>
+      </div>
+      <div class="lg:col-span-7">
+        <Hale code={ownershipSample} title="sharded_engine.hl" />
+      </div>
+    </section>
+
+    <!-- Contrast 2: Architecture & What Lean Actually Means -->
+    <section class="mt-18 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
+      <div class="lg:col-span-5">
+        <h2 class="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+          2. Architectural laws that fail the build—even if you never open Lean
+        </h2>
+        <p class="mt-3 text-[0.95rem] leading-relaxed text-slate-600 dark:text-slate-400">
+          In most codebases, rules like <em>"raw card numbers never reach log
+          sinks"</em> or <em>"audit workers cannot invoke signing keys"</em>{' '}
+          live in a wiki doc and erode across pull requests (especially when
+          coding agents generate diffs fast).
+        </p>
+        <p class="mt-3 text-[0.95rem] leading-relaxed text-slate-600 dark:text-slate-400">
+          Because Hale's compiler sees every locus, topic edge, and effect in a
+          closed-world <code>ApplicationModel</code>, those rules become two
+          lines in a <code>claims</code> block:
+        </p>
+        <ul class="mt-4 space-y-2.5 text-sm leading-relaxed text-slate-600 dark:text-slate-400 list-disc pl-5">
+          <li>
+            <strong class="text-slate-900 dark:text-slate-200">Zero Lean required for daily builds:</strong>{' '}
+            <code>hale check</code> verifies topology claims, effect budgets,
+            field-level taint rules, and shard coverage natively in milliseconds
+            and prints the exact witness call chain when broken.
+          </li>
+          <li>
+            <strong class="text-slate-900 dark:text-slate-200">Zero tactics when you do prove state invariants:</strong>{' '}
+            When you add functional contracts (<code>ensures</code>,{' '}
+            <code>invariant</code>, <code>exactly_once</code>) and run{' '}
+            <code>hale verify --lean</code>, the compiler emits and checks the
+            Lean 4 package automatically. You never write a line of Lean.
+          </li>
+        </ul>
+      </div>
+      <div class="lg:col-span-7">
+        <Hale code={policySample} title="policy_claims.hl" />
+      </div>
+    </section>
+
+    <!-- Honest "When NOT to use Hale" section -->
+    <section class="mt-18 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/40 p-6 sm:p-8">
+      <h2 class="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+        When Hale is not the right tool today
+      </h2>
+      <div class="mt-5 grid grid-cols-1 md:grid-cols-3 gap-6 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
+        <div>
+          <h3 class="font-semibold text-slate-900 dark:text-slate-200">
+            1. You need frozen 1.0 stability
+          </h3>
+          <p class="mt-1.5">
+            Hale is pre-1.0. Minor releases regularly refine syntax, verification
+            schemas, and standard library signatures without deprecation cycles
+            (every migration is documented in <code>CHANGELOG.md</code>).
+          </p>
+        </div>
+        <div>
+          <h3 class="font-semibold text-slate-900 dark:text-slate-200">
+            2. Arbitrary cyclic shared-memory graphs
+          </h3>
+          <p class="mt-1.5">
+            If your core data structure is an in-place lock-free graph mutated
+            concurrently by 32 threads via CAS pointers, Hale's single-owner
+            locus model deliberately forbids expressing that directly—wrap it in
+            a built-in <code>@form</code> container or bind C via{' '}
+            <code>@ffi("c")</code>.
+          </p>
+        </div>
+        <div>
+          <h3 class="font-semibold text-slate-900 dark:text-slate-200">
+            3. Broad third-party vendor SDKs
+          </h3>
+          <p class="mt-1.5">
+            <code>std::*</code> and{' '}
+            <a href="/packages" class="font-medium text-sky-700 dark:text-sky-400 hover:underline underline-offset-4">
+              pond
+            </a>{' '}
+            cover HTTP, TLS, PostgreSQL, SQLite, NATS, WebSockets, post-quantum
+            crypto, and TUIs, not thousands of SaaS client libraries.
+          </p>
+        </div>
+      </div>
+
+      <div class="mt-6 pt-5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-6 text-sm">
+        <a href="/examples" class="font-semibold text-sky-700 dark:text-sky-400 hover:underline underline-offset-4">
+          See broken-invariant compiler diagnostics →
+        </a>
+        <a href="/articles/what-the-hale" class="font-semibold text-sky-700 dark:text-sky-400 hover:underline underline-offset-4">
+          Read the essay: "what the hale!?" →
+        </a>
+        <a href="/docs/quickstart" class="font-semibold text-sky-700 dark:text-sky-400 hover:underline underline-offset-4">
+          Install &amp; run the 5-minute quickstart →
+        </a>
+      </div>
+    </section>
+  </main>
+</Base>
