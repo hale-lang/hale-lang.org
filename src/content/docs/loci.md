@@ -69,7 +69,7 @@ Lifecycle hooks execute deterministically along the ownership tree:
 | `birth()` | Bottom-up (children before parent) | Validate `params`, pre-allocate buffers, register routes. |
 | `run()` | Root & active autonomous children | Main execution loop for active publishers, servers, or CLI drivers. |
 | `drain()` | Top-down before teardown | Stop accepting new ingress and flush in-flight bus queues. |
-| `dissolve()` | Top-down, then arena release bottom-up | Close OS descriptors before wholesale $O(1)$-per-chunk arena release. |
+| `dissolve()` | Top-down, then arena release bottom-up | Close OS descriptors before wholesale O(1)-per-chunk arena release. |
 
 <span id="sealed"></span>
 

@@ -28,7 +28,6 @@ export default defineConfig({
     '/docs/constitutions': '/docs/claims',
     '/docs/stability': '/docs/cli',
     '/docs/libraries': '/docs/modules',
-    '/docs/habitat': '/docs/dna',
     '/docs/getting-started/install': '/docs/quickstart',
     '/docs/getting-started/first-run': '/docs/quickstart',
     '/docs/tutorial/job-queue': '/docs/quickstart',

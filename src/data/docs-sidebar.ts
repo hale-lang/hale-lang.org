@@ -60,7 +60,8 @@ export const docsSidebar: DocsNavGroup[] = [
     label: 'Optional: DNA & Habitat',
     collapsed: true,
     items: [
-      { label: 'DNA Specs & Managed Habitats', href: '/docs/dna' },
+      { label: 'DNA Organizations', href: '/docs/dna' },
+      { label: 'Managed Habitats', href: '/docs/habitat' },
     ],
   },
 ];

@@ -49,7 +49,7 @@ Most compiled languages stop verifying your program at function signatures. Thre
 Hale has no tracing garbage collector, no reference counting, and no Rust-style lifetime annotations. Instead, memory follows component structure:
 
 - **Functions** allocate temporary values in a stack-scoped scratch frame released on return.
-- **Stateful components (`locus`)** each own a private hierarchical bump arena (64 KiB chunks). Every value stored into a locus's state is promoted into that locus's arena; when the locus dissolves, its entire arena frees in $O(1)$ per chunk.
+- **Stateful components (`locus`)** each own a private hierarchical bump arena (64 KiB chunks). Every value stored into a locus's state is promoted into that locus's arena; when the locus dissolves, its entire arena frees in O(1) per chunk.
 - **Loops and mutations** do not leak arena memory: non-escaping loop bodies automatically recycle a loop-local subregion on every iteration, and overwritten variable-length fields (`String`, `Bytes`) retire into size-classed slots for immediate reuse.
 
 See [Hierarchical Region Memory](/docs/memory) for the exact allocation, promotion, and slot-retirement rules.

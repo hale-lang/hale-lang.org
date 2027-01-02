@@ -13,9 +13,10 @@ The `hale` binary provides compilation, static verification, Lean 4 proof emissi
 | Subcommand | Usage & Purpose |
 |---|---|
 | `hale check [path]` | Parse, typecheck, infer transitive effects/budgets, and verify architectural `claims` (`--api` emits served API inventory JSON). |
-| `hale verify [path]` | Strict discipline gate: runs `check` + word/state/protocol proof solvers and fails on advisories (`--lean`, `--lean-derive`, `--lean-artifact`, `--lean-out <dir>`). |
+| `hale verify [path]` | Strict discipline gate: runs `check` + word/state/protocol proof solvers and fails on advisories (`--lean <dir>`, `--lean-check <dir>`, `--check-lean <dir>`, `--lean-derive`, `--lean-artifact <file>`). |
+| `hale ingest-lean` | Import a Lean package or declaration dump into a Hale seed for `forbid reaches` trust auditing (`--package <dir> [--artifact <file>] -o <dir>`, `<dump.jsonl \| --module NAME> THEOREM -o <dir>`, `--fold-imports`). |
 | `hale fleet check <file>` | Compose multiple component binaries in a `fleet locus` and verify cross-process bindings, payload schemas, and fleet claims. |
-| `hale build [path]` | Compile and link via LLVM 18 (`-o <out>`, `--release`, `--target <triple>`, `--lto`). |
+| `hale build [path]` | Compile and link via LLVM 18 (`-o <out>`, `--dev`, `--target <triple>`, `--build-record`, `--verified-command <N>` for gated Lean + dual-kernel verified builds). |
 | `hale run [path] [-- args]` | Build into cache and execute immediately, forwarding arguments after `--`. |
 | `hale test [path]` | Discover and execute `@test` functions across the workspace (`--filter <pat>`). |
 | `hale bench [path]` | Run `@bench` microbenchmarks with warmup, iteration auto-scaling, and allocation accounting. |
@@ -76,4 +77,4 @@ Every language surface and `std::*` namespace is classified in [`spec/stability.
 | Tier | Scope | Guarantee |
 |---|---|---|
 | **`stable`** | Core grammar & types, `fallible`/`or`, `unit`/`quantity`/`point`, `@form` containers, `locus` arenas & lifecycle, `topic` bus & `placement`, `@effects`/`@budget`/`claims`, Lean 4 proof emission, `std::str`/`bytes`/`io`/`http`/`json`/`crypto`/`time`/`cli`. | Production-tested by the compiler, self-hosted services, and CI verification suites; changed only with explicit changelog migration notes. |
-| **`experimental`** | `hale fetch` vendoring UX refinements, `iris` GPU compute backends, optional `.dna` / Habitat orchestration. | Actively evolving; pin exact compiler versions in production CI. |
+| **`experimental`** | `hale fetch` vendoring UX refinements, `iris` GPU compute backends, optional DNA / Habitat orchestration. | Actively evolving; pin exact compiler versions in production CI. |

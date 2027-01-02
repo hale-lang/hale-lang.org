@@ -46,7 +46,7 @@ fn main() {
 | `.set(i, v)` | `(Int, T) fallible(OutOfBounds)` | Overwrites element at `0 <= i < count()`; requires `or`. |
 | `.pop()` | `() -> T fallible(Empty)` | Removes and returns last element; requires `or`. |
 | `.truncate(k)` | `(Int)` | Clamps `count()` down to `max(0, min(k, count()))`. |
-| `.clear()` | `()` | Resets `count()` to `0` in $O(1)$. |
+| `.clear()` | `()` | Resets `count()` to `0` in O(1). |
 
 > `bounded[T; N]` values can be embedded directly in bus payloads and `require invariant(...)` / Lean 4 proofs (`pkt.readings.count() <= 16` is known statically to the prover).
 
@@ -92,9 +92,9 @@ fn main() {
 | `@form(vec)` | `heap items of T;` | Contiguous array: `.push(v)`, `.pop()`, `.get(i)`, `.set(i, v)`, `.len()`, `.sort_into(dst)`, iterated via `for x in l.items`. |
 | `@form(hashmap)` | `pool cells of Row indexed_by key;` | Open-addressed flat hash table: `.set(row)`, `.get(k)`, `.has(k) -> Bool`, `.remove(k)`, iterated via `for r in m.entries`. |
 | `@form(set)` | `pool items of KeyRow indexed_by key;` | Flat hash set: `.insert(row)`, `.contains(k)`, `.remove(k)` (recognized by Lean `exactly_once` session proofs). |
-| `@form(ring_buffer, cap = N)` | `pool slots of T;` | Fixed circular queue: zero-allocation $O(1)$ `.push(v) -> Bool`, `.pop()`, `.len()`. |
+| `@form(ring_buffer, cap = N)` | `pool slots of T;` | Fixed circular queue: zero-allocation O(1) `.push(v) -> Bool`, `.pop()`, `.len()`. |
 | `@form(lru_cache, cap = N)` | `pool entries of Row indexed_by key;` | Fixed-capacity hash index + recency list: zero allocation after `birth`, `.put(row)`, `.get(k)`. |
-| `@form(heap)` | `heap items of Row ordered_by min prio;` | Binary priority queue: $O(\log n)$ `.push(row)`, `.pop()`, `.peek()`. |
+| `@form(heap)` | `heap items of Row ordered_by min prio;` | Binary priority queue: O(log n) `.push(row)`, `.pop()`, `.peek()`. |
 
 ## 3. Struct-of-Arrays (`@soa`) Layout
 

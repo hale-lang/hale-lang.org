@@ -70,7 +70,7 @@ When violated, `hale check` prints the exact dataflow witness chain from the `.c
 
 | Claim | Proven Guarantee |
 |---|---|
-| `cover keys(topic T in LO..=HI): delivered_to(exactly_one G)` | Symbolic interval proof that every key $k \in [\text{LO}, \text{HI}]$ matches **exactly one** subscriber replica in `G` (zero uncovered gaps, zero duplicate deliveries). |
+| `cover keys(topic T in LO..=HI): delivered_to(exactly_one G)` | Symbolic interval proof that every key k ∈ [LO, HI] matches **exactly one** subscriber replica in `G` (zero uncovered gaps, zero duplicate deliveries). |
 | `require no_silent_loss(topic T \| all G)` | Audits every boundary on the route: rejects `on_unmatched: swallow`, `drop_old`/`drop_new` queue shedding, `or discard` sends, and lossy external bindings. |
 | `count publishers(topic T) == 1` | Enforces single-writer (or `subscribers` cardinality `==`, `<=`, `>=`) across distinct loci. |
 | `cover topic in seed(s): subscribed_by(some G)` | Ensures every topic declared in imported seed `s` has at least one live consumer in `G`. |

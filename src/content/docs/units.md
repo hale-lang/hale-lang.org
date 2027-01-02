@@ -25,7 +25,7 @@ unit s;
 unit mps = m / s;
 ```
 
-Unit scale factors are maintained symbolically in exact reduced rational form ($\mathbb{Q}^+$) during typechecking—floating-point Drift never enters unit conversion math.
+Unit scale factors are maintained symbolically in exact reduced rational form (ℚ⁺) during typechecking—floating-point Drift never enters unit conversion math.
 
 ## 2. Quantities (`quantity T in U`)
 
@@ -61,8 +61,8 @@ fn main() {
 - **Explicit narrowing (`.in(U) or <policy>`)**: Converting a finer unit to a coarser unit divides by an integer > 1 and **must** state one of four deterministic rounding modes:
   - `or half_even` — Banker's rounding (round ties to nearest even integer).
   - `or trunc` — Round toward zero.
-  - `or floor` — Round toward $-\infty$.
-  - `or ceil` — Round toward $+\infty$.
+  - `or floor` — Round toward −∞.
+  - `or ceil` — Round toward +∞.
 - **Dimensional mismatch**: Adding `5m + 10s` or passing `USD` where `s` is expected is a compile-time type error.
 
 ## 3. Affine `point` Types (Coordinates & Offsets)
@@ -87,7 +87,7 @@ Adding two `point` values (`ask + bid`) is rejected at compile time because addi
 
 ## 4. Fixed-Point `Decimal<S>`
 
-When fractional decimal precision is required without IEEE 754 binary rounding artifacts (`0.1 + 0.2 != 0.3`), use `Decimal<S>`, where `S` is the compile-time base-10 fractional scale ($10^{-S}$):
+When fractional decimal precision is required without IEEE 754 binary rounding artifacts (`0.1 + 0.2 != 0.3`), use `Decimal<S>`, where `S` is the compile-time base-10 fractional scale (10⁻ˢ):
 
 ```hale
 type Price = Decimal<4>;   // 4 fractional decimal places (0.0001)

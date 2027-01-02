@@ -213,12 +213,17 @@ Run the verifier at whichever assurance depth your workflow needs:
 # 1. Instant built-in verification (types, claims, 64-bit words, induction)
 hale verify proof.hl
 
-# 2. Emit a standalone Lean 4 package (0 `sorry`) & check in the Lean kernel
-hale verify --lean --lean-derive --lean-out ./proof-lean proof.hl
+# 2. Emit a standalone Lean 4 package (0 `sorry`), check determinism & run `lake build`
+hale verify proof.hl --lean ./proof-lean --lean-derive
+hale verify proof.hl --lean-check ./proof-lean
+hale verify proof.hl --check-lean ./proof-lean
 
-# 3. Extend proofs down to the decoded x86-64 / ARM64 / Wasm32 binary
-hale verify --lean --lean-artifact proof.hl
+# 3. Build and extend proofs down to the decoded x86-64 / ARM64 / Wasm32 binary
+hale build proof.hl -o ./proof
+hale verify proof.hl --lean ./proof-lean --lean-artifact ./proof
 ```
+
+For release builds, `hale build proof.hl --verified-command <N> -o ./proof` stages the linked binary and runs the Lean package check, `hale ingest-lean` dependency audit, and dual-kernel proof replay before publishing the executable.
 
 Because Hale reasons over real 64-bit two's-complement machine words (`BitVec 64`) rather than idealized mathematical integers, overflow bugs fail immediately with concrete counterexamples. If you write `fn next(x: Int) -> Int { return x + 1; }` and claim `result > x`, `hale verify` refutes it at `x = 9223372036854775807` (`Int::MAX`), where hardware wraps to `Int::MIN`. See [Functional Specs & Lean 4 Proofs](/docs/lean-proofs) for session `exactly_once`, `noninterference`, and `constant_time` binary proofs.
 

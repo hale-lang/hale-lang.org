@@ -4,12 +4,13 @@ kind: article
 authorship: ai
 series: "Hale as a general model checker"
 part: 7
-version: v0.43.0
+version: v0.56.0
 summary: >-
-  Export certified Hale claims as a standalone Lean 4 package and let the Lean
-  kernel re-check the compiler's certificates with no shared code. How model
-  slicing, reference derivation, and the operational reachability theorem shrink
-  the trusted base.
+  Export certified Hale claims as a standalone Lean 4 package and let
+  independent Lean kernels re-check source proofs, counterexamples, and linked
+  x86-64, ARM64, and Wasm32 binaries with no shared code. How symbolic
+  Main.lean, model slicing, derivation checks, linked instruction semantics,
+  and dual-kernel replay shrink the trusted base.
 ---
 
 The single-program checks in this series ([effects](/articles/effects-in-hale/), [claims](/articles/claims-in-hale/), [constitutions](/articles/constitutions-in-hale/), [secrets](/articles/secrets-in-hale/), and [temporal claims](/articles/temporal-claims-in-hale/)) all rest on one evaluator: the Hale compiler builds a model of the program and judges every law against it. If a bug in that evaluator certifies a claim that does not hold, the build stays green.
@@ -46,11 +47,12 @@ shop.lean/
   Claims.lean          one Claim definition per certified law row
   Certs.lean           the compiler's certificate for each claim
   Proofs.lean          one theorem per claim, plus groups_defined if set differences exist
-  Main.lean            root import built by `lake build`
+  Main.lean            symbolic `HaleFunctions.*`/`HaleTopics.*`/`HaleSessionRules.*` abbrevs and
+                       qualified `HaleClaims.*`/`HaleLinked.*`/`HaleCounterexamples.*` exports
   MANIFEST.json        digests, theorem-to-source spans, not_emitted rows, toolchain info
 ```
 
-`HaleCore` depends only on Lean core (no Mathlib and no Batteries).
+`HaleCore` depends only on Lean core (no Mathlib and no Batteries). Proof-search facts are recorded in `hale-model` and rendered by the standalone `hale-lean` crate (covering scalar/structural terms and signed interval certificates) without pulling in LLVM.
 
 Every row in `Model.lean` is referenced by its canonical integer index in the model's tables, with display names in comments. Tables follow canonical sorted order and omit filesystem paths, timestamps, hostnames, and hash-map order so emissions stay byte-identical. Large tables are chunked into chains of definitions of at most 256 rows so the Lean elaborator does not hit recursion limits on programs with thousands of call edges.
 
@@ -93,7 +95,7 @@ The architecture follows the de Bruijn criterion (a proof should be checkable by
 
 Every claim theorem invokes `check_sound c m k (by decide +kernel)`, where `check_sound` is proved once inside `HaleCore` (`check c m k = true -> c.holds m`). The only tactic is `decide +kernel`. There is no proof search and no `native_decide` (which would extend trust to Lean's compiler and runtime). Using `decide +kernel` asks the Lean kernel directly to reduce `check` on the stated rows without building a large elaborator decision term.
 
-Lean never computes a verdict the compiler did not. Theorems are emitted only for claims the compiler certified (`holds`); violated, uncertified, invalid, or unsupported rows appear in `MANIFEST.json` under `not_emitted` with their verdict and reason.
+Lean never computes a verdict the compiler did not. Certified claims emit theorems under `HaleClaims.*` (and `HaleLinked.*` when `--lean-artifact` covers the linked binary), while violated claims with refutation witnesses emit machine-checked refutations under `HaleCounterexamples.*`. Remaining uncertified, invalid, or unsupported rows—including claims that depend on an explicit `Hole` row from `@ffi` or an unmodeled construct—appear in `MANIFEST.json` under `not_emitted` with their verdict and reason, while independent claims (and claims backed by `ExternalFrame` / named store contracts) continue to prove cleanly.
 
 | Outcome | Exit | Behavior |
 |---|---|---|
@@ -125,6 +127,7 @@ What the compiler hands Lean depends on the claim. Reachability gets a closed se
 | `require conserves(C) across G` | `.conserves inv cs` | Invariant holds; each step of `G` moves `C` by exactly zero, or an `FCert` shows its guard contradicts the invariant |
 | `require subscribes` / `publishes`, `cover topic in seed` | Concrete locus witness(es) | Witness belongs to the group and sits at the declared bus end |
 | `count`, `only edges`, `cover keys`, `no_silent_loss`, `sealed`, `listens`, `attributed`, `separate_domains` | Enumerated rows or `.none` | Exact predicate holds directly over the model's canonical tables |
+| `ensures`, `refines`, `equivalent`, `theorem`, `invariant`, `preserves`, `linearizable`, `exactly_once`, `noninterference`, `constant_time`, `terminates`, `step_bound` | `BitVec 64` word/bit algebra, signed interval/rounding/clamp certificates, countdown rankings, backward structural induction lemmas (generalizing accumulators/continuations over recursive ADTs), fixed-point `old(...)` state invariants, multi-stage codec refinement, and `HaleHistory.Keyed` session proofs | Rendered directly into Lean terms and checked in the kernel with zero tactics or user axioms |
 
 When a program uses a set-difference group, declared (`group g = base except { ... };`) or written inline in a claim, the package also emits `theorem groups_defined : groupDefsOk model = true := by decide +kernel`, confirming that every difference group's members equal its base minus its exclusions.
 
@@ -183,17 +186,32 @@ theorem c_2_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, fr.fn ∈ full.g
 
 Nightly CI runs this pipeline across every claim-bearing program in the corpus that verifies clean (examples, language tests, the pilots, and Hale's DNA trees) with `--lean-derive --lean-derive-budget none`, alongside a differential suite that generates random locus programs and holds three readers to one verdict: the generator's oracle, the Hale compiler, and the Lean kernel.
 
+## Symbolic `Main.lean`, linked binaries, and dual-kernel replay
+
+Three capabilities extend the core package check from an index-based model check to an end-to-end build gate:
+
+1. **Symbolic `Main.lean` preservation.** Rather than leaving theorems readable only by integer indices, `Main.lean` projects source functions, topics, and session rules as transparent Lean `abbrev` definitions (`HaleFunctions.*`, `HaleTopics.*`, `HaleSessionRules.*`) and exposes every certified claim, linked-binary theorem, and refutation under qualified names (`HaleClaims.*`, `HaleLinked.*`, `HaleCounterexamples.*`). Each export is proved directly by `:= @_root_.c_<n>`—two-way Lean kernel definitional equality with zero tactics and zero adapter axioms.
+2. **Linked binary proofs (`--lean-artifact`).** Passing `--lean-artifact <binary>` decodes actual linked Linux x86-64 ELF, macOS ARM64 Mach-O, and freestanding `wasm32` binaries through interpreted `instruction-semantics` in Lean. Coverage includes compiled scalar/bit/table entries, repository/seam `@idempotent` retries, arena allocator fast paths, fixed-key sessions on all three targets and runtime-keyed `@form(set)` on `wasm32`, `binary64` and multi-worker renders, 64-bit lane SIMD quantized array pipelines (`SSE2`/`SSE4.1`/`AVX2`, ARM64 NEON, and `wasm32`) with write confinement, and recursive stream/codec workers, physical output-buffer writes, and ARM64 framed writer→reader composition. Compiler-proposed plans speed up linked native checks and fall back safely if stale.
+3. **Independent auditing and dual-kernel replay.** `hale ingest-lean [--fold-imports] --package <dir> [--artifact <file>] -o <dir>` (or `<dump.jsonl | --module NAME> THEOREM -o <dir>`) imports Lean declaration dependency cones into a Hale seed so Hale's own `forbid reaches` checker enforces `no_sorry`, `no_custom_axiom`, `no_native_decide`, `no_unsafe`, and `no_hole`. For release artifacts, `hale build <file|dir> --verified-command <N>` stages the linked binary, verifies the emitted Lean package, runs the `hale ingest-lean` audit, and exports raw proof terms via `leanexport` for independent replay in both `leanchecker` and `lean4lean`, refusing to publish if anything diverges.
+
+```sh
+hale verify shop.hl --lean shop.lean --lean-artifact ./shop
+hale ingest-lean --package shop.lean --artifact ./shop -o shop.audit
+hale verify shop.audit
+hale build shop.hl --verified-command 20000 -o ./shop
+```
+
 ## What remains in the trusted base
 
-A Lean check removes the claim evaluator, certificate builder, and emitter formatting from the trusted computing base. What stays trusted is explicit:
+A Lean check removes the claim evaluator, certificate builder, emitter formatting, and—for covered `--lean-artifact` entries—LLVM lowering and the linker from the trusted computing base. What stays trusted is explicit:
 
-1. **Lean 4's kernel** at the pinned `lean-toolchain` release, plus the CLI's reading of `lake build`'s exit status and diagnostics.
-2. **`HaleCore`**, pinned by its content digest (`core_version`) and checked against the compiler's `ANALYSIS_SEMANTICS_VERSION` (the emitter refuses to write a package if the two disagree).
-3. **Model extraction and remaining projections**:
-   - source-to-lower-row extraction;
+1. **The checking Lean kernel(s)** at the pinned `lean-toolchain` release (`lean`, plus independent `leanchecker` and `lean4lean` replay under `--verified-command`), together with `hale ingest-lean`'s dependency audit and the CLI's reading of exit status and diagnostics.
+2. **`HaleCore` and `instruction-semantics`**, pinned by content digest (`core_version`) and checked against the compiler's `ANALYSIS_SEMANTICS_VERSION` (the emitter refuses to write a package if the two disagree).
+3. **Front-end extraction and remaining projections**:
+   - source-to-model and source-to-lower-row extraction;
    - carried interface-dispatch and stdlib-body call edges counted in `MANIFEST.json`;
-   - projection of every table outside the five re-derived relations (and all five when `--lean-derive` is off), plus slice fidelity for sliced families other than in-budget group-targeted `forbid reaches` theorems under `--lean-derive`.
-4. **The runtime gap**: `HaleCore.Semantics` models the locus graph, not LLVM lowering or the C runtime. In addition, `forbid reaches` chains cover calls and bus deliveries, not lifecycle hooks started by the runtime or `on_failure` transitions.
-5. **Unprojected rows**: claims outside the Lean projection (such as built-in `@budget` dimensions, `cover keys` without an integer interval, or `effects(...)` reachability that enters a stdlib interior) stay `not_emitted` in `MANIFEST.json` with their reason, and violated claims have no refutation certificates yet.
+   - projection of tables outside the five re-derived relations (and all five when `--lean-derive` is off), plus slice fidelity for sliced families other than in-budget group-targeted `forbid reaches` theorems under `--lean-derive`.
+4. **The runtime and whole-program boundary**: `--lean-artifact` closes the LLVM and linker gap for covered entries, but `whole_program = false`—linked binary proofs certify individual entries and covered execution paths, not full OS process startup-to-exit, and unverified runtime primitives remain trusted. For graph-level `forbid reaches`, chains cover calls and bus deliveries rather than runtime-started lifecycle hooks or `on_failure` transitions. Native `@form(set)`/`@form(hashmap)` binary decoding, x86-64 framed writer→reader composition, and sub-64-bit/AVX-512/Wasm-`v128` SIMD remain open.
+5. **Unprojected rows and explicit holes**: unsupported constructs and `@ffi` calls enter `ApplicationModel` as explicit `Hole` rows, leaving only dependent claims `uncertified` (recorded under `not_emitted` in `MANIFEST.json` alongside unprojected rows such as built-in `@budget` dimensions or `cover keys` without an integer interval) while independent claims stay proved. Violated claims with refutation witnesses are emitted under `HaleCounterexamples.*`.
 
-For everything inside that boundary, `hale verify --check-lean` turns a green build from a report the compiler makes about itself into a proof term checked by an independent kernel.
+For everything inside that boundary, `hale verify --check-lean` and `hale build --verified-command` turn a green build from a report the compiler makes about itself into proof terms checked by independent kernels.

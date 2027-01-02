@@ -14,9 +14,9 @@ Every allocation in the Lotus C runtime belongs to one of three region tiers:
 
 | Region Tier | Created On | Released On | Cost |
 |---|---|---|---|
-| **Locus Arena** | `Locus { ... }` instantiation | `dissolve` or supervisor `restart` | Bump pointer in 64 KiB chunks; $O(1)$ per chunk wholesale free. |
-| **Call Scratch Subregion** | Method / function entry | Method / function exit | Save/restore bump watermark ($O(1)$, zero `free()` calls). |
-| **Loop Iteration Subregion** | Non-escaping `for` / `while` body | Every loop back-edge & loop exit | Watermark rewind each iteration; constant peak RSS over $10^9$ iterations. |
+| **Locus Arena** | `Locus { ... }` instantiation | `dissolve` or supervisor `restart` | Bump pointer in 64 KiB chunks; O(1) per chunk wholesale free. |
+| **Call Scratch Subregion** | Method / function entry | Method / function exit | Save/restore bump watermark (O(1), zero `free()` calls). |
+| **Loop Iteration Subregion** | Non-escaping `for` / `while` body | Every loop back-edge & loop exit | Watermark rewind each iteration; constant peak RSS over 10⁹ iterations. |
 
 ## 2. Escape Promotion & No Dangling Pointers
 
@@ -36,7 +36,7 @@ Hale solves this automatically with **size-classed slot retirement**:
 
 - Each locus arena maintains power-of-two free-slot bins (`32 B`, `64 B`, `128 B`, …, `64 KiB`).
 - When `self.field = new_value` overwrites a previous variable-length buffer owned by `self`, the compiler retires the old backing block into its size-class bin.
-- Subsequent promotions of equal or smaller size class pop and reuse that retired slot in $O(1)$ before bumping the chunk cursor—keeping long-running server RSS flat over months of uptime.
+- Subsequent promotions of equal or smaller size class pop and reuse that retired slot in O(1) before bumping the chunk cursor—keeping long-running server RSS flat over months of uptime.
 
 <span id="loop-subregion-recycling"></span>
 
